@@ -121,3 +121,19 @@ test("part of a debt can be paid", async ({ page, context }) => {
   await dialog.getByRole("button", { name: "Record payment" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("You owe $11.81");
 });
+
+test("a payment form left open still notices the same payment made elsewhere", async ({ page, context }) => {
+  await fillHouse(context.request);
+  await page.goto("/money");
+  await page.getByRole("button", { name: "Record another payment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Amount (USD)").fill("10");
+  const { ledger } = await (await context.request.get("/api/house")).json();
+  await context.request.post("/api/payments", { data: { from: 1, to: 3, amount: 1000, after: ledger } });
+  const refreshed = page.waitForResponse("**/api/house");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await refreshed;
+  await expect(page.getByRole("heading", { level: 1, includeHidden: true })).toHaveText("You owe $11.81");
+  await dialog.getByRole("button", { name: "Record payment" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Someone just recorded that same payment");
+});

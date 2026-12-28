@@ -102,6 +102,13 @@ export const migrations = [
   ALTER TABLE house ADD COLUMN vision_model TEXT;
   ALTER TABLE house ADD COLUMN vision_key TEXT;
   `,
+  // Ids can be reused after a deletion. The ledger only counts up, so it can say what a screen had seen.
+  `
+  ALTER TABLE house ADD COLUMN ledger INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE expenses ADD COLUMN entry INTEGER NOT NULL DEFAULT 0;
+  UPDATE expenses SET entry = id;
+  UPDATE house SET ledger = (SELECT COALESCE(MAX(id), 0) FROM expenses);
+  `,
 ];
 
 export class Db {

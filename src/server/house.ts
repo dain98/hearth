@@ -4,7 +4,7 @@ import { lastSlotBefore, slots, startFrom, type Schedule, type Slot, type TurnBy
 import type { Bill, Chore, Expense, House, Member, Supply, Turn } from "../shared/types.ts";
 import type { Db } from "./db.ts";
 
-type HouseRow = { name: string; currency: string; timezone: string; reminder_hour: number; vision_url: string | null; vision_model: string | null; vision_key: string | null };
+type HouseRow = { name: string; currency: string; timezone: string; reminder_hour: number; vision_url: string | null; vision_model: string | null; vision_key: string | null; ledger: number };
 type ChoreRow = { id: number; name: string; schedule: string; turn_by: TurnBy; starts_on: string };
 
 export const houseRow = (db: Db) => db.get<HouseRow>("SELECT * FROM house");
@@ -120,7 +120,8 @@ export type ExpenseInput = { description: string; amount: number; payerId: numbe
 
 export function saveExpense(db: Db, e: ExpenseInput, id?: number) {
   if (id === undefined) {
-    id = db.run("INSERT INTO expenses (description, amount, payer_id, date, is_payment) VALUES (?, ?, ?, ?, ?)",
+    db.run("UPDATE house SET ledger = ledger + 1");
+    id = db.run("INSERT INTO expenses (description, amount, payer_id, date, is_payment, entry) VALUES (?, ?, ?, ?, ?, (SELECT ledger FROM house))",
       e.description, e.amount, e.payerId, e.date, e.isPayment ? 1 : 0).id;
   } else {
     db.run("UPDATE expenses SET description = ?, amount = ?, payer_id = ?, date = ? WHERE id = ?",
@@ -165,9 +166,9 @@ export const runningLowOn = (db: Db, date: string) =>
   getSupplies(db, date).filter((s) => !s.out && date === addDays(s.stockedOn, s.lastsDays - lowAt(s.lastsDays)));
 
 export function snapshot(db: Db, memberId: number, now: Date, ntfyServer: string): House {
-  const h = houseRow(db)!;
-  const date = localNow(h.timezone, now).date;
+  const date = today(db, now);
   postBills(db, date);
+  const h = houseRow(db)!;
   const owed = balances(db);
   const shares = Map.groupBy(
     db.all<Share & { expenseId: number }>("SELECT expense_id AS expenseId, member_id AS memberId, amount FROM shares ORDER BY member_id"),
@@ -176,7 +177,7 @@ export function snapshot(db: Db, memberId: number, now: Date, ntfyServer: string
   return {
     me: { id: memberId, ntfyTopic: db.get<{ ntfy_topic: string | null }>("SELECT ntfy_topic FROM members WHERE id = ?", memberId)!.ntfy_topic },
     name: h.name, currency: h.currency, timezone: h.timezone, reminderHour: h.reminder_hour,
-    today: date, week: weekOf(date), ntfyServer,
+    today: date, week: weekOf(date), ntfyServer, ledger: h.ledger,
     vision: h.vision_url ? { url: h.vision_url, model: h.vision_model!, hasKey: !!h.vision_key } : null,
     members: db.all<Omit<Member, "isHost" | "active"> & { is_host: number; active: number }>("SELECT * FROM members ORDER BY id")
       .map((m): Member => ({ id: m.id, name: m.name, color: m.color, avatar: m.avatar, isHost: !!m.is_host, active: !!m.active, paypal: m.paypal, venmo: m.venmo, zelle: m.zelle })),

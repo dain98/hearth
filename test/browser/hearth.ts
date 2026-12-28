@@ -50,10 +50,12 @@ export async function fillHouse(request: APIRequestContext) {
   await send(request, "PUT", "/me", { color: "#64c08f", ntfyTopic: "", paypal: "NoahP", venmo: "noah-p", zelle: "noah@example.com" });
   await send(request, "POST", "/login", { name: "Dain", password });
   const { today } = await send(request, "GET", "/house");
+  // Never today, or the first instalment would change what everyone owes.
+  const soon = new Date(Date.parse(today) + 3 * 86_400_000).getUTCDate();
   const week = (days: number[]) => ({ kind: "week", every: 1, days });
   await send(request, "POST", "/chores", { name: "Kitchen", schedule: week([0, 1, 2, 3, 4, 5, 6]), turnBy: "time", rotation: [1, 2, 3] });
   await send(request, "POST", "/chores", { name: "Bins", schedule: week([6]), turnBy: "time", rotation: [1, 2, 3] });
   await send(request, "POST", "/expenses", { description: "Weekly shop", amount: 6543, payerId: 3, date: today, split: { equally: [1, 2, 3] } });
-  await send(request, "POST", "/bills", { description: "Rent", amount: 240_000, payerId: 1, day: 1, memberIds: [1, 2, 3] });
+  await send(request, "POST", "/bills", { description: "Rent", amount: 240_000, payerId: 1, day: soon, memberIds: [1, 2, 3] });
   await send(request, "POST", "/supplies", { name: "Toilet roll", lastsDays: 14 });
 }

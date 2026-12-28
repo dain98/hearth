@@ -473,8 +473,7 @@ test("two screens can't both record a payment, but money already sent always can
   const cost = (payerId: number, amount: number, who: number) => priya("POST", "/expenses", { description: "Shop", amount, payerId, date: "2026-12-28", split: { equally: [who] } });
   await cost(1, 1000, 2);
   await cost(3, 600, 2);
-  const { transfers, expenses } = await house();
-  const after = expenses[0]!.id;
+  const { transfers, ledger: after } = await house();
   const toSam = transfers.find((t) => t.to === 3)!;
   assert.equal((await theo("POST", "/payments", { ...toSam, after })).status, 200);
   assert.equal((await sam("POST", "/payments", { ...toSam, after })).status, 409);
@@ -484,7 +483,33 @@ test("two screens can't both record a payment, but money already sent always can
   assert.equal((await theo("POST", "/payments", { from: 2, to: 1, amount: 1000, after })).status, 200);
   assert.deepEqual((await house()).transfers, [{ from: 1, to: 2, amount: 700 }]);
   // A second, separate payment of the same size is fine once the first is on screen.
-  assert.equal((await sam("POST", "/payments", { ...toSam, after: (await house()).expenses[0]!.id })).status, 200);
+  assert.equal((await sam("POST", "/payments", { ...toSam, after: (await house()).ledger })).status, 200);
+});
+
+test("a duplicate payment is caught even when a deletion frees up its number", async () => {
+  const { priya, theo, house } = await household();
+  const shop = { description: "Shop", amount: 1000, payerId: 1, date: "2026-12-28", split: { equally: [2] } };
+  await priya("POST", "/expenses", shop);
+  await priya("POST", "/expenses", { ...shop, description: "Mistake" });
+  const { ledger: after } = await house();
+  await priya("DELETE", "/expenses/2");
+  const debt = { from: 2, to: 1, amount: 1000, after };
+  assert.equal((await theo("POST", "/payments", debt)).status, 200);
+  assert.equal((await priya("POST", "/payments", debt)).status, 409);
+});
+
+test("someone who has left can clear an old debt but can't be given a new one", async () => {
+  const { priya, house } = await household();
+  const shop = { description: "Shop", amount: 1000, payerId: 1, date: "2026-12-28", split: { equally: [2] } };
+  await priya("POST", "/expenses", shop);
+  await priya("POST", "/payments", { from: 2, to: 1, amount: 1000, after: 1 });
+  await priya("DELETE", "/members/2");
+  const pay = async () => (await priya("POST", "/payments", { from: 2, to: 1, amount: 1000, after: (await house()).ledger })).status;
+  assert.equal(await pay(), 409);
+  assert.equal((await priya("POST", "/expenses", shop)).status, 400);
+  await priya("DELETE", "/expenses/2");
+  assert.equal(await pay(), 200);
+  assert.deepEqual((await house()).transfers, []);
 });
 
 test("an item that outlasts its estimate by years can still be edited", async () => {

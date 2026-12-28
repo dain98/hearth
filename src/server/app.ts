@@ -66,7 +66,7 @@ const expenseInput = z.object({
   description: text("The description"), amount, payerId: id, date, receipt: photo(5_500_000),
   split: z.union([z.object({ equally: ids }), z.object({ exactly: z.array(z.object({ memberId: id, amount: z.int().min(0) })).min(1) })]),
 });
-/** `after` is the newest expense the sender's screen showed. */
+/** `after` is the ledger number on the sender's screen when they started. */
 const paymentInput = z.object({ from: id, to: id, amount, after: id });
 const billInput = z.object({ description: text("The description"), amount, payerId: id, day: z.int().min(1).max(31), memberIds: ids });
 const MAX_DAYS = 730;
@@ -379,6 +379,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
   };
   app.post("/api/expenses", async (c) => {
     const { expense, photo } = await readExpense(c);
+    needActive([expense.payerId, ...expense.shares.map((s) => s.memberId)]);
     db.tx(() => saveReceipt(house.saveExpense(db, expense), photo));
     return state(c);
   });
@@ -402,10 +403,15 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
   app.post("/api/payments", async (c) => {
     const p = await read(c, paymentInput);
     if (p.from === p.to) throw fail(400, "Pick two different housemates.");
+    needKnown([p.from, p.to]);
+    // Someone who has left can still settle an old debt, but not take on a new one.
+    const active = new Set(house.activeIds(db));
+    const balances = house.balances(db);
+    if ([p.from, p.to].some((m) => !active.has(m) && !balances.get(m))) throw fail(409, "One of those housemates has left, and is settled up.");
     // Both people see the same debt and may both record it. Whether it still matches the suggested
     // payments doesn't matter: the money may already have been sent.
-    const twice = db.get("SELECT 1 FROM expenses e JOIN shares s ON s.expense_id = e.id WHERE is_payment AND e.id > ? AND payer_id = ? AND s.member_id = ? AND e.amount = ?", p.after, p.from, p.to, p.amount);
-    if (twice) throw fail(409, "Someone just recorded that payment.");
+    const twice = db.get("SELECT 1 FROM expenses e JOIN shares s ON s.expense_id = e.id WHERE is_payment AND e.entry > ? AND payer_id = ? AND s.member_id = ? AND e.amount = ?", p.after, p.from, p.to, p.amount);
+    if (twice) throw fail(409, "Someone just recorded that same payment. If this is another one, start again.");
     const { amount } = p;
     db.tx(() => house.saveExpense(db, {
       description: "Payment", payerId: p.from, date: now(), isPayment: true, amount,

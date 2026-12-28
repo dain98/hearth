@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { splitEqually } from "../shared/money.ts";
 import { payOptions } from "../shared/pay.ts";
 import { readReceiptText, type ReceiptFacts } from "../shared/receipt.ts";
-import type { Bill, Expense, House } from "../shared/types.ts";
+import type { Bill, Expense } from "../shared/types.ts";
 import { call, useHouse, useTask } from "./api.ts";
 import { dayMonth, memberOf, money, moneyInput, monthYear, nameOf, parseMoney } from "./format.ts";
 import { openImage, shrink, toJpeg } from "./photo.ts";
@@ -73,7 +73,7 @@ export function MoneyPage() {
                   return (
                     <li key={`${t.from}-${t.to}`} className="row settle">
                       <span>{nameOf(house, t.from)} {t.from === house.me.id ? "pay" : "pays"} {t.to === house.me.id ? "you" : payee.name} <b>{cash(t.amount)}</b></span>
-                      <button className="quiet" disabled={busy} onClick={() => run(() => act("POST", "/payments", { ...t, after: newest(house) }))}>Mark as paid</button>
+                      <button className="quiet" disabled={busy} onClick={() => run(() => act("POST", "/payments", { ...t, after: house.ledger }))}>Mark as paid</button>
                       {options.length > 0 && (
                         <div className="actions">
                           {options.map((o) => {
@@ -125,20 +125,24 @@ export function MoneyPage() {
   );
 }
 
-const newest = (house: House) => Math.max(0, ...house.expenses.map((e) => e.id));
-
 /** For part payments, and for money already sent when the suggested payments have since changed. */
 function RecordPayment({ onClose }: { onClose: () => void }) {
   const { house, act } = useHouse();
+  // What was on screen when this opened. The page refreshes underneath, which must not hide a duplicate.
+  const [after] = useState(house.ledger);
+  const owing = house.balances.filter((b) => b.amount).map((b) => b.memberId);
   const [from, setFrom] = useState(house.me.id);
-  const [to, setTo] = useState(house.members.find((m) => m.active && m.id !== house.me.id)!.id);
+  const [to, setTo] = useState(() => {
+    const owed = house.transfers.find((t) => t.from === house.me.id) ?? house.transfers.find((t) => t.to !== house.me.id);
+    return owed?.to ?? house.members.find((m) => m.id !== house.me.id && (m.active || owing.includes(m.id)))!.id;
+  });
   const [amount, setAmount] = useState("");
   const { busy, error, onSubmit } = useTask();
   return (
     <Dialog title="Record payment" onClose={onClose}>
-      <form onSubmit={onSubmit(async () => { await act("POST", "/payments", { from, to, amount: readMoney(amount, house.currency), after: newest(house) }); onClose(); })}>
-        <MemberSelect label="Who paid?" value={from} onChange={setFrom} />
-        <MemberSelect label="Who did they pay?" value={to} onChange={setTo} />
+      <form onSubmit={onSubmit(async () => { await act("POST", "/payments", { from, to, amount: readMoney(amount, house.currency), after }); onClose(); })}>
+        <MemberSelect label="Who paid?" value={from} onChange={setFrom} include={owing} />
+        <MemberSelect label="Who did they pay?" value={to} onChange={setTo} include={owing} />
         <MoneyField label="Amount" value={amount} onChange={setAmount} />
         <ErrorNote>{error}</ErrorNote>
         <button disabled={busy}>Record payment</button>

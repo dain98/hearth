@@ -36,6 +36,8 @@ export type House = {
   me: { id: number; ntfyTopic: string | null };
   name: string; currency: string; timezone: string; reminderHour: number;
   today: string; week: number; ntfyServer: string;
+  /** Goes up with every expense or payment added, and never back down. */
+  ledger: number;
   /** The model that reads receipts, or null to read them in the browser. */
   vision: { url: string; model: string; hasKey: boolean } | null;
   members: Member[]; chores: Chore[];
