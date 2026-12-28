@@ -78,6 +78,10 @@ Needs Node 22.18 or later.
 npm install
 npm run dev     # app on http://localhost:5173, API on port 4870
 npm run check   # types
+npm run lint    # likely mistakes and unused code
 npm test
-docker build -t hearth .
+
+npx playwright install                       # once
+npm run build && npm run test:browser        # Chrome, Firefox and Safari
+docker build -t hearth . && test/container.sh hearth
 ```
