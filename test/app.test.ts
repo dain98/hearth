@@ -197,7 +197,7 @@ test("nobody leaves owing money, and leaving ends their session", async () => {
   await priya("POST", "/expenses", { description: "Shop", amount: 1001, payerId: 1, date: "2026-12-28", split: { equally: [1, 2] } });
   assert.deepEqual((await house()).transfers, [{ from: 2, to: 1, amount: 500 }]);
   assert.equal((await priya("DELETE", "/members/2")).status, 409);
-  await theo("POST", "/payments", { from: 2, to: 1, amount: 500 });
+  await theo("POST", "/payments", { from: 2, to: 1, amount: 500, after: 1 });
   assert.deepEqual((await house()).transfers, []);
   assert.equal((await theo("DELETE", "/members/1")).status, 403);
   assert.equal((await priya("DELETE", "/members/2")).status, 200);
@@ -466,13 +466,25 @@ test("removing a housemate or a bill on the day it's due still adds that day's b
   }
 });
 
-test("a debt can only be marked as paid once, even from two screens", async () => {
-  const { priya, theo, house } = await household();
-  await priya("POST", "/expenses", { description: "Shop", amount: 1000, payerId: 1, date: "2026-12-28", split: { equally: [1, 2] } });
-  const debt = (await house()).transfers[0]!;
-  assert.equal((await theo("POST", "/payments", debt)).status, 200);
-  assert.equal((await priya("POST", "/payments", debt)).status, 409);
-  assert.deepEqual((await house()).transfers, []);
+test("two screens can't both record a payment, but money already sent always can be", async () => {
+  const { priya, theo, client, join, house } = await household();
+  const sam = client();
+  await join(sam, "Sam", "#7dbbf2");
+  const cost = (payerId: number, amount: number, who: number) => priya("POST", "/expenses", { description: "Shop", amount, payerId, date: "2026-12-28", split: { equally: [who] } });
+  await cost(1, 1000, 2);
+  await cost(3, 600, 2);
+  const { transfers, expenses } = await house();
+  const after = expenses[0]!.id;
+  const toSam = transfers.find((t) => t.to === 3)!;
+  assert.equal((await theo("POST", "/payments", { ...toSam, after })).status, 200);
+  assert.equal((await sam("POST", "/payments", { ...toSam, after })).status, 409);
+  assert.deepEqual((await house()).transfers, [{ from: 2, to: 1, amount: 1000 }]);
+  // Theo's screen still suggested paying Priya when a new cost changed the plan.
+  await cost(2, 700, 1);
+  assert.equal((await theo("POST", "/payments", { from: 2, to: 1, amount: 1000, after })).status, 200);
+  assert.deepEqual((await house()).transfers, [{ from: 1, to: 2, amount: 700 }]);
+  // A second, separate payment of the same size is fine once the first is on screen.
+  assert.equal((await sam("POST", "/payments", { ...toSam, after: (await house()).expenses[0]!.id })).status, 200);
 });
 
 test("an item that outlasts its estimate by years can still be edited", async () => {

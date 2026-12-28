@@ -56,7 +56,7 @@ export function RotaPage() {
                       <button className="name" onClick={() => setOpened({ choreId: id, due: t.due })}>{name}</button>
                       <small>{items === mine ? dueText(house, t) : `${weekday(t.due)}, ${howSoon(house.today, t.due)}`}</small>
                     </span>
-                    {items === mine && <button disabled={busy} onClick={() => run(() => act("PUT", `/chores/${id}/turns/${t.due}`, { done: true }))} aria-label={`Mark ${name} as done`}>Mark as done</button>}
+                    {items === mine && <button disabled={busy} onClick={() => run(() => act("PUT", `/chores/${id}/turns/${t.due}`, { done: true }))} aria-label={`Mark as done: ${name}`}>Mark as done</button>}
                   </li>
                 ))}
               </ul>
@@ -164,21 +164,22 @@ function ChoreDialog({ chore, onClose }: { chore: Chore | null; onClose: () => v
   const [turnBy, setTurnBy] = useState<TurnBy>(chore?.turnBy ?? "time");
   const [rotation, setRotation] = useState(chore?.rotation ?? everyone(house));
   const running = chore && (chore.weeks.flat().find((t) => t.late || t.due >= house.today) ?? chore.next).due;
-  const [startOn, setStartOn] = useState(running ?? house.today);
+  const [picked, setPicked] = useState<string | null>(null);
   const { busy, error, onSubmit } = useTask();
   // An untouched schedule keeps its place; a changed one starts from today, or the date picked.
-  const changed = !chore || JSON.stringify(schedule) !== JSON.stringify(chore.schedule) || (needsStart(schedule) && startOn !== running);
-  const start = !changed ? running! : needsStart(schedule) ? startOn : house.today;
+  const sameSchedule = !!chore && JSON.stringify(schedule) === JSON.stringify(chore.schedule);
+  const startOn = (needsStart(schedule) && picked) || (sameSchedule ? running! : house.today);
+  const changed = !sameSchedule || startOn !== running;
   const several = schedule.kind === "week" && schedule.days.length > 1;
   return (
     <Dialog title={chore ? `Edit ${chore.name}` : "Add chore"} onClose={onClose}>
       <form onSubmit={onSubmit(async () => {
-        await act(chore ? "PUT" : "POST", chore ? `/chores/${chore.id}` : "/chores", { name, schedule, turnBy: several ? turnBy : "time", rotation, ...(changed && { startOn: start }) });
+        await act(chore ? "PUT" : "POST", chore ? `/chores/${chore.id}` : "/chores", { name, schedule, turnBy: several ? turnBy : "time", rotation, ...(changed && { startOn }) });
         onClose();
       })}>
         <Field label="Chore"><input required maxLength={40} placeholder="Bathroom" value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <ScheduleField value={schedule} onChange={(s) => { setSchedule(s); if (startOn < house.today) setStartOn(house.today); }} />
-        {needsStart(schedule) && <Field label="Starting from"><input type="date" required {...(startOn !== running && startLimits(house.today, house.week))} value={startOn} onChange={(e) => setStartOn(e.target.value)} /></Field>}
+        <ScheduleField value={schedule} onChange={setSchedule} />
+        {needsStart(schedule) && <Field label="Starting from"><input type="date" required {...(startOn !== running && startLimits(house.today, house.week))} value={startOn} onChange={(e) => setPicked(e.target.value)} /></Field>}
         <Rotation value={rotation} onChange={setRotation} />
         {several && rotation.length > 1 && (
           <Field label="Switch person">
@@ -188,7 +189,7 @@ function ChoreDialog({ chore, onClose }: { chore: Chore | null; onClose: () => v
             </select>
           </Field>
         )}
-        <Upcoming schedule={schedule} turnBy={several ? turnBy : "time"} rotation={rotation} start={start} />
+        <Upcoming schedule={schedule} turnBy={several ? turnBy : "time"} rotation={rotation} start={startOn} />
         <ErrorNote>{error}</ErrorNote>
         <button disabled={busy}>{chore ? "Save chore" : "Add chore"}</button>
       </form>

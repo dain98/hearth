@@ -14,6 +14,8 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     if (!d.open) d.showModal();
   }, []);
   return (
+    // Escape and the Close button do the same as this click outside.
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <dialog ref={ref} aria-labelledby={id} onClose={onClose} onMouseDown={(e) => e.target === ref.current && ref.current.close()}>
       <div className="dialog-body">
         <header>

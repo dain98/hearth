@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ReceiptFacts } from "../shared/receipt.ts";
 import type { VisionModels } from "../shared/types.ts";
 import { modelAddress } from "../shared/vision.ts";
@@ -15,6 +15,8 @@ const SERVICES = [
   { name: "Ollama, on your own machine", url: "http://localhost:11434/v1", local: true },
 ];
 const OFF = "off", OTHER = "other";
+
+type Lookup = { access: string; busy: boolean; error: string; found: VisionModels | null };
 
 /** A made-up receipt, so a test shows that the model really can see. */
 function sampleReceipt() {
@@ -41,32 +43,25 @@ export function VisionSettings() {
   const { busy, error, onSubmit, clearError } = useTask();
   const local = SERVICES.find((s) => s.url === service)?.local;
   const keepsKey = !!saved?.hasKey && saved.url === modelAddress(url);
-  const access = { url, ...((key || !keepsKey) && { key }) };
+  const access = JSON.stringify({ url, ...((key || !keepsKey) && { key }) });
 
-  const [found, setFound] = useState<VisionModels | null>(null);
   const [choosing, setChoosing] = useState(!saved);
-  const [lookup, setLookup] = useState({ busy: false, error: "" });
-  const latest = useRef(0);
-  const findModels = async () => {
-    // Only the newest lookup counts: the key may change while an older one is still running.
-    const mine = ++latest.current;
-    setLookup({ busy: true, error: "" });
-    const [models, error] = await call<VisionModels>("POST", "/house/vision/models", access).then((m) => [m, ""] as const, (e: Error) => [null, e.message] as const);
-    if (mine !== latest.current) return;
-    setFound(models);
-    setLookup({ busy: false, error });
-  };
+  // Kept with the address and key it was for, so an answer that comes late is never shown for another.
+  const [lookup, setLookup] = useState<Lookup>({ access: "", busy: false, error: "", found: null });
+  const { busy: looking, error: problem, found } = lookup.access === access ? lookup : { busy: false, error: "", found: null };
+  const findModels = useCallback(async () => {
+    setLookup({ access, busy: true, error: "", found: null });
+    const result = await call<VisionModels>("POST", "/house/vision/models", JSON.parse(access)).then((models) => ({ error: "", found: models }), (e: Error) => ({ error: e.message, found: null }));
+    setLookup((l) => (l.access === access ? { access, busy: false, ...result } : l));
+  }, [access]);
   // Known services are looked up as soon as there's a key. An address someone is still typing waits for the button.
   const known = SERVICES.some((s) => s.url === url);
   const ready = service !== OFF && choosing && known && (local || keepsKey || key.length >= 16);
   useEffect(() => {
-    latest.current++;
-    setFound(null);
-    setLookup({ busy: false, error: "" });
     if (!ready) return;
     const timer = setTimeout(() => void findModels(), 500);
     return () => clearTimeout(timer);
-  }, [ready, url, key]);
+  }, [ready, findModels]);
 
   return (
     <form onChange={() => { setResult(""); clearError(); }} onSubmit={onSubmit(async () => {
@@ -75,7 +70,7 @@ export function VisionSettings() {
         await act("DELETE", "/house/vision");
         return setResult("Saved. Receipts are read on each person's own device.");
       }
-      await act("PUT", "/house/vision", { ...access, model });
+      await act("PUT", "/house/vision", { ...JSON.parse(access), model });
       setKey("");
       setChoosing(false);
       const facts = await call<ReceiptFacts>("POST", "/receipts/read", { image: sampleReceipt(), sample: true });
@@ -113,9 +108,9 @@ export function VisionSettings() {
             </div>
           ) : found ? <ModelPicker found={found} value={model} onChange={setModel} /> : (
             <>
-              {lookup.busy ? <p role="status">Finding models…</p> : !known && <button type="button" className="quiet" disabled={!URL.canParse(url)} onClick={() => void findModels()}>Find models</button>}
-              <ErrorNote>{lookup.error}</ErrorNote>
-              {(lookup.error || !known) && !lookup.busy && (
+              {looking ? <p role="status">Finding models…</p> : !known && <button type="button" className="quiet" disabled={!URL.canParse(url)} onClick={() => void findModels()}>Find models</button>}
+              <ErrorNote>{problem}</ErrorNote>
+              {(problem || !known) && !looking && (
                 <Field label="Model" hint="Or type its exact name. It has to accept images.">
                   <input required maxLength={120} autoComplete="off" autoCapitalize="none" spellCheck={false} value={model} onChange={(e) => setModel(e.target.value)} />
                 </Field>

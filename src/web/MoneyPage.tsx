@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { splitEqually } from "../shared/money.ts";
 import { payOptions } from "../shared/pay.ts";
 import { readReceiptText, type ReceiptFacts } from "../shared/receipt.ts";
-import type { Bill, Expense } from "../shared/types.ts";
+import type { Bill, Expense, House } from "../shared/types.ts";
 import { call, useHouse, useTask } from "./api.ts";
 import { dayMonth, memberOf, money, moneyInput, monthYear, nameOf, parseMoney } from "./format.ts";
 import { openImage, shrink, toJpeg } from "./photo.ts";
@@ -16,6 +16,7 @@ export function MoneyPage() {
   const [expense, setExpense] = useState<Expense | "new" | null>(null);
   const [photo, setPhoto] = useState<File | undefined>();
   const [zelle, setZelle] = useState<{ amount: number; to: string; name: string } | null>(null);
+  const [paying, setPaying] = useState(false);
   const [bill, setBill] = useState<Bill | "new" | null>(null);
   const [shown, setShown] = useState(PAGE);
   const { busy, error, run } = useTask();
@@ -72,7 +73,7 @@ export function MoneyPage() {
                   return (
                     <li key={`${t.from}-${t.to}`} className="row settle">
                       <span>{nameOf(house, t.from)} {t.from === house.me.id ? "pay" : "pays"} {t.to === house.me.id ? "you" : payee.name} <b>{cash(t.amount)}</b></span>
-                      <button className="quiet" disabled={busy} onClick={() => run(() => act("POST", "/payments", t))}>Mark as paid</button>
+                      <button className="quiet" disabled={busy} onClick={() => run(() => act("POST", "/payments", { ...t, after: newest(house) }))}>Mark as paid</button>
                       {options.length > 0 && (
                         <div className="actions">
                           {options.map((o) => {
@@ -89,6 +90,7 @@ export function MoneyPage() {
                 })}
               </ul>
               <ErrorNote>{error}</ErrorNote>
+              <button className="quiet" onClick={() => setPaying(true)}>Record another payment</button>
             </section>
           )}
           <section>
@@ -110,6 +112,7 @@ export function MoneyPage() {
       {expense && (expense !== "new" && expense.isPayment
         ? <PaymentDialog payment={expense} onClose={() => setExpense(null)} />
         : <ExpenseDialog expense={expense === "new" ? null : expense} photo={photo} onClose={() => { setExpense(null); setPhoto(undefined); }} />)}
+      {paying && <RecordPayment onClose={() => setPaying(false)} />}
       {zelle && (
         <Dialog title={`Pay ${zelle.name} with Zelle`} onClose={() => setZelle(null)}>
           <p>Zelle only works inside your bank's app, so it can't be opened from here. Send this amount to this person there:</p>
@@ -119,6 +122,28 @@ export function MoneyPage() {
       )}
       {bill && <BillDialog bill={bill === "new" ? null : bill} onClose={() => setBill(null)} />}
     </>
+  );
+}
+
+const newest = (house: House) => Math.max(0, ...house.expenses.map((e) => e.id));
+
+/** For part payments, and for money already sent when the suggested payments have since changed. */
+function RecordPayment({ onClose }: { onClose: () => void }) {
+  const { house, act } = useHouse();
+  const [from, setFrom] = useState(house.me.id);
+  const [to, setTo] = useState(house.members.find((m) => m.active && m.id !== house.me.id)!.id);
+  const [amount, setAmount] = useState("");
+  const { busy, error, onSubmit } = useTask();
+  return (
+    <Dialog title="Record payment" onClose={onClose}>
+      <form onSubmit={onSubmit(async () => { await act("POST", "/payments", { from, to, amount: readMoney(amount, house.currency), after: newest(house) }); onClose(); })}>
+        <MemberSelect label="Who paid?" value={from} onChange={setFrom} />
+        <MemberSelect label="Who did they pay?" value={to} onChange={setTo} />
+        <MoneyField label="Amount" value={amount} onChange={setAmount} />
+        <ErrorNote>{error}</ErrorNote>
+        <button disabled={busy}>Record payment</button>
+      </form>
+    </Dialog>
   );
 }
 

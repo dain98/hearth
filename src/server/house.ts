@@ -153,7 +153,7 @@ export function postBills(db: Db, date: string) {
 /** How many days before the end an item counts as running low: three, or fewer for things that go quickly. */
 const lowAt = (lastsDays: number) => Math.min(3, Math.floor(lastsDays / 4));
 
-export function getSupplies(db: Db, date: string): Supply[] {
+function getSupplies(db: Db, date: string): Supply[] {
   return db.all<{ id: number; name: string; lasts_days: number; stocked_on: string; is_out: number }>("SELECT * FROM supplies").map((s) => {
     const daysLeft = s.is_out ? 0 : Math.max(0, daysBetween(date, addDays(s.stocked_on, s.lasts_days)));
     return { id: s.id, name: s.name, lastsDays: s.lasts_days, stockedOn: s.stocked_on, daysLeft, needed: daysLeft <= lowAt(s.lasts_days), out: !!s.is_out };

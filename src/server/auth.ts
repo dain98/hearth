@@ -6,7 +6,7 @@ const derive = promisify(scrypt) as (password: string, salt: Buffer, length: num
 const DAY = 86_400_000;
 export const SESSION_DAYS = 180;
 
-export const newToken = () => randomBytes(24).toString("base64url");
+const newToken = () => randomBytes(24).toString("base64url");
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export async function hashPassword(password: string) {

@@ -114,6 +114,8 @@ export function Rotation({ value, onChange }: { value: number[]; onChange: (ids:
         {value.map((id, i) => (
           <li key={id} data-id={id} style={{ transform: offset(id, i) }} className={drag?.id === id ? (drag.axis === "y" ? "lifted" : "held") : ""}>
             <button type="button" className="delete" tabIndex={open === id ? 0 : -1} aria-hidden={open !== id} onClick={() => remove(id)} aria-label={`Delete ${nameOf(house, id)}`}>Delete</button>
+            {/* A draggable row needs focus and keys of its own; there is no element for that. */}
+            {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex, jsx-a11y/no-noninteractive-element-interactions */}
             <div className="slide" tabIndex={0} role="group" aria-roledescription="Reorderable housemate"
               aria-label={`${nameOf(house, id)}, position ${i + 1} of ${value.length}. Up and down arrows reorder, Delete removes.`}
               style={{ transform: `translateX(${slide(id)}px)` }}

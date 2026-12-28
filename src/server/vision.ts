@@ -45,7 +45,7 @@ function explain(status: number, body: unknown) {
 }
 
 /** Models may wrap the JSON in prose, a code fence or their reasoning, so this takes the last object that fits. */
-export function toFacts(content: string, currency: string, today: string): ReceiptFacts {
+function toFacts(content: string, currency: string, today: string): ReceiptFacts {
   for (const [json] of [...content.matchAll(/\{[^{}]*\}/g)].reverse()) {
     let value: unknown;
     try { value = JSON.parse(json); } catch { continue; }
