@@ -1,0 +1,52 @@
+import type { Share, Transfer } from "./money.ts";
+import type { PayDetails } from "./pay.ts";
+import type { Schedule, TurnBy } from "./schedule.ts";
+
+export type Member = PayDetails & { id: number; name: string; color: string; /** A small square JPEG in base64. */ avatar: string | null; isHost: boolean; active: boolean };
+export type Turn = {
+  due: string; memberId: number; done: boolean;
+  /** Overdue, and still theirs until the next turn is due. */
+  late: boolean;
+  /** Never done, and the next turn has since come round. */
+  missed: boolean;
+  /** Can be ticked or unticked now. */
+  open: boolean;
+};
+export type Chore = {
+  id: number; name: string; schedule: Schedule; turnBy: TurnBy;
+  /** Housemate ids in order; the first has the turn now running. */
+  rotation: number[];
+  /** Turns in this week and the three after it. A late turn from before comes first in this week. */
+  weeks: Turn[][];
+  /** Turns after those four weeks, far enough ahead to include everyone in the rotation. */
+  later: Turn[];
+  /** The next turn that isn't done. */
+  next: Turn;
+};
+export type Expense = {
+  id: number; description: string; amount: number; payerId: number; date: string;
+  isPayment: boolean; hasReceipt: boolean; shares: Share[];
+};
+export type Bill = {
+  id: number; description: string; amount: number; payerId: number; day: number; nextOn: string; memberIds: number[];
+};
+export type Supply = { id: number; name: string; lastsDays: number; stockedOn: string; daysLeft: number; needed: boolean; out: boolean };
+
+export type House = {
+  me: { id: number; ntfyTopic: string | null };
+  name: string; currency: string; timezone: string; reminderHour: number;
+  today: string; week: number; ntfyServer: string;
+  /** The model that reads receipts, or null to read them in the browser. */
+  vision: { url: string; model: string; hasKey: boolean } | null;
+  members: Member[]; chores: Chore[];
+  expenses: Expense[]; balances: { memberId: number; amount: number }[]; transfers: Transfer[]; bills: Bill[];
+  supplies: Supply[];
+};
+/** `sure` is false when a service lists its models without saying which can read images. */
+export type VisionModels = { sure: boolean; models: { id: string; name: string }[] };
+export type Session = { needsSetup: boolean; signedIn: boolean };
+export type Invite = { houseName: string; resetFor: string | null; takenColors: string[] };
+
+/** What someone gives back when they're handed a turn: their next one after it. */
+export const turnInReturn = (chore: Chore, given: Turn, to: number) =>
+  [...chore.weeks.flat(), ...chore.later].find((t) => t.due > given.due && !t.done && t.memberId === to);

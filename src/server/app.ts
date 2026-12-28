@@ -1,0 +1,471 @@
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { tooAlike, tooDark } from "../shared/colors.ts";
+import { daysBetween, firstMonthly } from "../shared/dates.ts";
+import { currencyDigits, splitEqually } from "../shared/money.ts";
+import { turnInReturn, type Invite, type Session } from "../shared/types.ts";
+import { checkPassword, createInvite, createSession, hashPassword, hashToken, SESSION_DAYS } from "./auth.ts";
+import type { Db } from "./db.ts";
+import * as house from "./house.ts";
+import { sendNtfy, type Ntfy } from "./reminders.ts";
+import { listModels, readReceipt } from "./vision.ts";
+
+type Env = { Variables: { me: number } };
+type MemberRow = { id: number; name: string; password_hash: string; is_host: number };
+
+const fail = (status: 400 | 401 | 403 | 404 | 409 | 415 | 429 | 502, message: string) => new HTTPException(status, { message });
+
+const text = (label: string, max = 80) => z.string().trim().min(1, `${label} is empty.`).max(max, `${label} is too long.`);
+const password = z.string().min(8, "Use a password of at least 8 characters.").max(200, "That password is too long.");
+const color = z.string().regex(/^#[0-9a-f]{6}$/i, "Pick a colour.").toLowerCase().refine((c) => !tooDark(c), "That colour is too dark to see. Pick a lighter one.");
+const amount = z.int("Enter an amount.").min(1, "Enter an amount above zero.").max(1e11, "That amount is too large.");
+const date = z.iso.date("Enter a date.").refine((d) => d >= "2000-01-01" && d < "2100-01-01", "Enter a date in this century.");
+const id = z.int();
+const ids = z.array(id).min(1, "Pick at least one housemate.").max(50).refine((a) => new Set(a).size === a.length, "Each housemate can be listed once.");
+const timezone = z.string().refine((tz) => { try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; } }, "That timezone isn't recognised.");
+const currency = z.string().refine((c) => Intl.supportedValuesOf("currency").includes(c), "That currency isn't recognised.");
+
+const person = z.object({ name: text("Your name", 24), color, password });
+const setupInput = person.extend({ houseName: text("The house name", 40), currency, timezone });
+const loginInput = z.object({ name: z.string().trim(), password: z.string().max(200) });
+const houseInput = z.object({ currency, name: text("The house name", 40), timezone, reminderHour: z.int().min(0).max(23) });
+/** A photo as base64, null to remove it, or absent to leave it as it is. */
+const photo = (max: number) => z.base64().max(max, "That photo is too large.").refine((b) => b.startsWith("/9j/"), "Photos have to be JPEGs.").nullable().optional();
+const visionService = z.object({
+  url: z.string().trim().max(300).regex(/^https?:\/\//i, "The address has to start with http:// or https://").refine((u) => URL.canParse(u), "That address isn't valid.")
+    .transform((u) => u.replace(/\/+$/, "").replace(/\/chat\/completions$/, "")),
+  key: z.string().trim().max(400).regex(/^[\x21-\x7e]*$/, "That API key has characters it can't have. Copy it again.").optional(),
+});
+const visionInput = visionService.extend({ model: text("The model's name", 120) });
+const scanInput = z.object({ image: photo(5_500_000).pipe(z.string("Send a photo.")), sample: z.boolean().default(false) });
+const meInput = z.object({
+  color, avatar: photo(60_000),
+  ntfyTopic: z.string().trim().regex(/^[\w-]{0,64}$/, "A topic can only use letters, numbers, dashes and underscores.").transform((t) => t || null),
+  // Pasted links and @names are accepted, but only the username is kept.
+  paypal: z.string().trim().transform((s) => s.replace(/^(?:https?:\/\/)?(?:www\.)?paypal\.(?:me|com\/paypalme)\//i, "").replace(/^@|\/.*$/g, ""))
+    .pipe(z.string().regex(/^[a-z0-9]{0,20}$/i, "That isn't a PayPal.Me name. It's the part after paypal.me/")).transform((s) => s || null),
+  venmo: z.string().trim().transform((s) => s.replace(/^(?:https?:\/\/)?(?:www\.|account\.)?venmo\.com\/(?:u\/)?/i, "").replace(/^@|[/?].*$/g, ""))
+    .pipe(z.string().regex(/^[\w-]{0,30}$/, "That isn't a Venmo username. It's the name after the @")).transform((s) => s || null),
+  zelle: z.string().trim().max(100).regex(/^$|^[^\s@]+@[^\s@]+\.[^\s@]+$|^\+?1?[\s().-]*\d{3}[\s().-]*\d{3}[\s.-]*\d{4}$/, "Enter the email or US phone number you use for Zelle.").transform((s) => s || null),
+  newPassword: password.optional(),
+  currentPassword: z.string().max(200).optional(),
+});
+const every = z.int().min(1, "Enter how often it repeats.").max(52, "Enter 52 or less.");
+const schedule = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("week"), every, days: z.array(z.int().min(0).max(6)).min(1, "Pick at least one day.").transform((d) => [...new Set(d)].sort()) }),
+  z.object({ kind: z.literal("day"), every, day: z.int().min(1).max(31) }),
+  z.object({ kind: z.literal("nth"), every, nth: z.union([z.int().min(1).max(4), z.literal(-1)]), weekday: z.int().min(0).max(6) }),
+]);
+const choreInput = z.object({ name: text("The chore's name", 40), schedule, turnBy: z.enum(["time", "period"]), rotation: ids, startOn: date.optional() });
+const turnInput = z.union([z.object({ done: z.boolean() }), z.object({ memberId: id, swap: z.boolean().default(false) })]);
+const expenseInput = z.object({
+  description: text("The description"), amount, payerId: id, date, receipt: photo(5_500_000),
+  split: z.union([z.object({ equally: ids }), z.object({ exactly: z.array(z.object({ memberId: id, amount: z.int().min(0) })).min(1) })]),
+});
+const paymentInput = z.object({ from: id, to: id, amount });
+const billInput = z.object({ description: text("The description"), amount, payerId: id, day: z.int().min(1).max(31), memberIds: ids });
+const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(730, "Enter two years or less.") });
+const boughtInput = z.object({ amount: amount.nullable() });
+
+export function createApp(db: Db, { ntfy, clock = () => new Date() }: { ntfy: Ntfy; clock?: () => Date }) {
+  const app = new Hono<Env>();
+  const failures = new Map<string, { count: number; until: number }>();
+
+  const read = async <T extends z.ZodType>(c: Context, schema: T): Promise<z.output<T>> => {
+    const parsed = schema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) throw fail(400, parsed.error.issues[0]!.message);
+    return parsed.data;
+  };
+  const param = (c: Context, name = "id") => {
+    const n = Number(c.req.param(name));
+    if (!Number.isSafeInteger(n)) throw fail(404, "That no longer exists.");
+    return n;
+  };
+  const found = (ok: unknown) => { if (!ok) throw fail(404, "That no longer exists. Someone may have removed it."); };
+  const member = (memberId: number) => db.get<MemberRow>("SELECT * FROM members WHERE id = ? AND active", memberId);
+  const needActive = (memberIds: number[]) => {
+    const active = new Set(house.activeIds(db));
+    if (!memberIds.every((m) => active.has(m))) throw fail(400, "One of those housemates has left.");
+  };
+  const needKnown = (memberIds: number[]) => {
+    if (!memberIds.every((m) => db.get("SELECT 1 FROM members WHERE id = ?", m))) throw fail(400, "One of those housemates doesn't exist.");
+  };
+  const needHost = (c: Context<Env>) => { if (!member(c.get("me"))!.is_host) throw fail(403, "Only the host can do that."); };
+  const needFree = (name: string | null, wanted: string, except = 0) => {
+    if (name !== null && db.get("SELECT 1 FROM members WHERE active AND name = ? AND id != ?", name, except)) throw fail(409, "Someone here already uses that name.");
+    const clash = db.all<{ name: string; color: string }>("SELECT name, color FROM members WHERE active AND id != ?", except).find((m) => tooAlike(m.color, wanted));
+    if (clash) throw fail(409, `That's too close to ${clash.name}'s colour. Pick another.`);
+  };
+  const signIn = (c: Context, memberId: number) =>
+    setCookie(c, "hearth", createSession(db, memberId, clock().getTime()), {
+      httpOnly: true, sameSite: "Strict", path: "/", maxAge: SESSION_DAYS * 86_400,
+      secure: c.req.header("x-forwarded-proto") === "https" || c.req.url.startsWith("https:"),
+    });
+  const state = (c: Context<Env>) => c.json(house.snapshot(db, c.get("me"), clock(), ntfy.url));
+  const now = () => house.today(db, clock());
+
+  app.onError((e, c) => {
+    if (e instanceof HTTPException) return c.json({ error: e.message }, e.status);
+    console.error(e);
+    return c.json({ error: "Something broke on the server. Its log has the details." }, 500);
+  });
+
+  // Other sites can't send JSON here without a CORS preflight, which is never granted.
+  app.use("/api/*", bodyLimit({ maxSize: 6 * 1024 * 1024, onError: () => { throw fail(400, "That's too large to send."); } }), async (c, next) => {
+    if (c.req.method !== "GET" && !c.req.header("content-type")?.startsWith("application/json")) throw fail(415, "Send JSON.");
+    c.header("cache-control", "no-store");
+    await next();
+  });
+
+  const sessionMember = (c: Context) => {
+    const token = getCookie(c, "hearth");
+    return token && db.get<{ id: number }>(
+      "SELECT m.id FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token_hash = ? AND s.expires_at > ? AND m.active", hashToken(token), clock().getTime(),
+    )?.id;
+  };
+
+  app.get("/api/session", (c) => c.json<Session>({ needsSetup: !house.houseRow(db), signedIn: !!sessionMember(c) }));
+
+  app.post("/api/setup", async (c) => {
+    const input = await read(c, setupInput);
+    const hash = await hashPassword(input.password);
+    const memberId = db.tx(() => {
+      if (house.houseRow(db)) throw fail(409, "This house is already set up. Sign in instead.");
+      db.run("INSERT INTO house (id, name, currency, timezone, reminder_hour) VALUES (1, ?, ?, ?, 18)", input.houseName, input.currency, input.timezone);
+      return db.run("INSERT INTO members (name, color, password_hash, is_host) VALUES (?, ?, ?, 1)", input.name, input.color, hash).id;
+    });
+    signIn(c, memberId);
+    return c.json({});
+  });
+
+  app.post("/api/login", async (c) => {
+    const input = await read(c, loginInput);
+    const key = input.name.toLowerCase();
+    const time = clock().getTime();
+    for (const [k, f] of failures) if (f.until < time) failures.delete(k);
+    const past = failures.get(key) ?? { count: 0, until: time + 15 * 60_000 };
+    if (past.count >= 10) throw fail(429, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
+    // Counted before the check so parallel guesses can't slip past the limit.
+    failures.set(key, { ...past, count: past.count + 1 });
+    const m = db.get<MemberRow>("SELECT * FROM members WHERE active AND name = ?", input.name);
+    if (!m || !(await checkPassword(input.password, m.password_hash))) throw fail(401, "That name and password don't match.");
+    failures.delete(key);
+    signIn(c, m.id);
+    return c.json({});
+  });
+
+  const invite = (c: Context) => {
+    const row = db.get<{ token_hash: string; member_id: number | null }>(
+      "SELECT * FROM invites WHERE token_hash = ? AND expires_at > ?", hashToken(c.req.param("token")!), clock().getTime(),
+    );
+    if (!row) throw fail(404, "This link has expired or was already used. Ask the host for a new one.");
+    return row;
+  };
+
+  app.get("/api/invites/:token", (c) => {
+    const row = invite(c);
+    return c.json<Invite>({
+      houseName: house.houseRow(db)!.name,
+      resetFor: row.member_id === null ? null : member(row.member_id)?.name ?? null,
+      takenColors: db.all<{ color: string }>("SELECT color FROM members WHERE active").map((m) => m.color),
+    });
+  });
+
+  app.post("/api/invites/:token", async (c) => {
+    const isReset = invite(c).member_id !== null;
+    const input = isReset ? { ...(await read(c, z.object({ password }))), name: "", color: "" } : await read(c, person);
+    const hash = await hashPassword(input.password);
+    const memberId = db.tx(() => {
+      const row = invite(c);
+      db.run("DELETE FROM invites WHERE token_hash = ?", row.token_hash);
+      if (row.member_id !== null) {
+        found(db.run("UPDATE members SET password_hash = ? WHERE id = ? AND active", hash, row.member_id).changes);
+        db.run("DELETE FROM sessions WHERE member_id = ?", row.member_id);
+        return row.member_id;
+      }
+      needFree(input.name, input.color);
+      const joined = db.run("INSERT INTO members (name, color, password_hash, is_host) VALUES (?, ?, ?, 0)", input.name, input.color, hash).id;
+      house.joinRotations(db, joined, now());
+      return joined;
+    });
+    signIn(c, memberId);
+    return c.json({});
+  });
+
+  // Everything below needs a signed-in housemate, and answers with the whole house.
+  app.use("/api/*", async (c, next) => {
+    const me = sessionMember(c);
+    if (!me) throw fail(401, "Sign in again to continue.");
+    c.set("me", me);
+    await next();
+  });
+
+  app.get("/api/house", state);
+
+  app.post("/api/logout", (c) => {
+    db.run("DELETE FROM sessions WHERE token_hash = ?", hashToken(getCookie(c, "hearth")!));
+    deleteCookie(c, "hearth", { path: "/" });
+    return c.json({});
+  });
+
+  app.put("/api/house", async (c) => {
+    needHost(c);
+    const h = await read(c, houseInput);
+    const { currency: from } = house.houseRow(db)!;
+    // Amounts are stored in the smallest unit, so 10.00 only stays 10.00 where the decimals match.
+    if (currencyDigits(h.currency) !== currencyDigits(from) && db.get("SELECT 1 FROM expenses UNION ALL SELECT 1 FROM bills")) {
+      throw fail(409, `${from} and ${h.currency} don't use the same decimal places, so you can only switch before adding any spending or bills.`);
+    }
+    db.run("UPDATE house SET name = ?, currency = ?, timezone = ?, reminder_hour = ?", h.name, h.currency, h.timezone, h.reminderHour);
+    return state(c);
+  });
+
+  /** A saved key only ever goes back to the address it was entered for. */
+  const keyFor = (v: { url: string; key?: string }) => {
+    if (v.key !== undefined) return v.key || null;
+    const saved = house.houseRow(db)!;
+    return saved.vision_url === v.url ? saved.vision_key : null;
+  };
+  app.put("/api/house/vision", async (c) => {
+    needHost(c);
+    const v = await read(c, visionInput);
+    db.run("UPDATE house SET vision_url = ?, vision_model = ?, vision_key = ?", v.url, v.model, keyFor(v));
+    return state(c);
+  });
+  app.post("/api/house/vision/models", async (c) => {
+    needHost(c);
+    const v = await read(c, visionService);
+    return c.json(await listModels(v.url, keyFor(v)).catch((e: Error) => { throw fail(502, e.message); }));
+  });
+  app.delete("/api/house/vision", (c) => {
+    needHost(c);
+    db.run("UPDATE house SET vision_url = NULL, vision_model = NULL, vision_key = NULL");
+    return state(c);
+  });
+  app.post("/api/receipts/read", async (c) => {
+    const { image, sample } = await read(c, scanInput);
+    const h = house.houseRow(db)!;
+    if (!h.vision_url) throw fail(409, "No vision model is set up.");
+    // The sample's total has no decimals, so it's read the same way in any currency.
+    const facts = await readReceipt({ url: h.vision_url, model: h.vision_model!, key: h.vision_key }, image, sample ? "JPY" : h.currency, now()).catch((e: Error) => {
+      console.error("Receipt model:", e.message);
+      throw fail(502, e.message);
+    });
+    return c.json(facts);
+  });
+
+  app.put("/api/me", async (c) => {
+    const input = await read(c, meInput);
+    const me = member(c.get("me"))!;
+    let hash = me.password_hash;
+    if (input.newPassword) {
+      if (!(await checkPassword(input.currentPassword ?? "", hash))) throw fail(400, "Your current password doesn't match.");
+      hash = await hashPassword(input.newPassword);
+    }
+    db.tx(() => {
+      needFree(null, input.color, me.id);
+      db.run("UPDATE members SET color = ?, ntfy_topic = ?, paypal = ?, venmo = ?, zelle = ?, password_hash = ? WHERE id = ?", input.color, input.ntfyTopic, input.paypal, input.venmo, input.zelle, hash, me.id);
+      if (input.avatar !== undefined) db.run("UPDATE members SET avatar = ? WHERE id = ?", input.avatar, me.id);
+      if (input.newPassword) db.run("DELETE FROM sessions WHERE member_id = ? AND token_hash != ?", me.id, hashToken(getCookie(c, "hearth")!));
+    });
+    return state(c);
+  });
+
+  app.post("/api/me/test-reminder", async (c) => {
+    const { ntfy_topic } = db.get<{ ntfy_topic: string | null }>("SELECT ntfy_topic FROM members WHERE id = ?", c.get("me"))!;
+    if (!ntfy_topic) throw fail(400, "Save a topic first.");
+    await sendNtfy(ntfy, ntfy_topic, "Reminders from the house will look like this.").catch((e) => {
+      console.error("Test reminder failed:", e);
+      throw fail(502, `Couldn't reach ${ntfy.url}. Check the server's ntfy settings.`);
+    });
+    return state(c);
+  });
+
+  app.post("/api/invites", (c) => c.json({ path: createInvite(db, null, clock().getTime()) }));
+
+  app.post("/api/members/:id/reset", (c) => {
+    needHost(c);
+    found(member(param(c)));
+    return c.json({ path: createInvite(db, param(c), clock().getTime()) });
+  });
+
+  app.delete("/api/members/:id", (c) => {
+    needHost(c);
+    const leaving = member(param(c));
+    found(leaving);
+    const { id: leavingId, name } = leaving!;
+    if (leavingId === c.get("me")) throw fail(400, "The host can't leave the house.");
+    db.tx(() => {
+      house.postBills(db, now());
+      if (house.balances(db).get(leavingId)) throw fail(409, `Settle up with ${name} first, under Money.`);
+      const bill = db.get<{ description: string }>("SELECT description FROM bills WHERE payer_id = ?", leavingId);
+      if (bill) throw fail(409, `${name} pays the ${bill.description} bill. Choose another payer first, under Money.`);
+      db.run("UPDATE members SET active = 0, ntfy_topic = NULL, avatar = NULL, paypal = NULL, venmo = NULL, zelle = NULL WHERE id = ?", leavingId);
+      db.run("DELETE FROM sessions WHERE member_id = ?", leavingId);
+      db.run("DELETE FROM invites WHERE member_id = ?", leavingId);
+      house.leaveHouse(db, leavingId, now());
+    });
+    return state(c);
+  });
+
+  app.post("/api/chores", async (c) => {
+    const input = await read(c, choreInput);
+    needActive(input.rotation);
+    db.tx(() => house.addChore(db, input, now()));
+    return state(c);
+  });
+  app.put("/api/chores/:id", async (c) => {
+    const input = await read(c, choreInput);
+    needActive(input.rotation);
+    db.tx(() => found(house.updateChore(db, param(c), input, now())));
+    return state(c);
+  });
+  app.delete("/api/chores/:id", (c) => {
+    found(db.run("DELETE FROM chores WHERE id = ?", param(c)).changes);
+    return state(c);
+  });
+  app.put("/api/chores/:id/turns/:due", async (c) => {
+    const input = await read(c, turnInput);
+    const chore = house.getChores(db, now()).find((x) => x.id === param(c));
+    found(chore);
+    const due = c.req.param("due");
+    const turn = [...chore!.weeks.flat(), ...chore!.later].find((t) => t.due === due);
+    if (!turn) throw fail(409, "That turn has passed.");
+    if ("done" in input) {
+      if (!turn.open) throw fail(409, "That turn hasn't started yet.");
+      if (input.done) db.run("INSERT OR IGNORE INTO completions VALUES (?, ?)", chore!.id, due);
+      else db.run("DELETE FROM completions WHERE chore_id = ? AND due = ?", chore!.id, due);
+    } else {
+      if (turn.done) throw fail(409, "That turn is already done.");
+      needActive([input.memberId]);
+      const giveBack = input.swap ? turnInReturn(chore!, turn, input.memberId) : undefined;
+      if (input.swap && !giveBack) throw fail(409, "They have no later turn to swap.");
+      if (giveBack) needActive([turn.memberId]);
+      db.tx(() => {
+        db.run("INSERT OR REPLACE INTO handovers VALUES (?, ?, ?)", chore!.id, due, input.memberId);
+        if (giveBack) db.run("INSERT OR REPLACE INTO handovers VALUES (?, ?, ?)", chore!.id, giveBack.due, turn.memberId);
+      });
+    }
+    return state(c);
+  });
+
+  const readExpense = async (c: Context) => {
+    const { split, receipt: photo, ...e } = await read(c, expenseInput);
+    const shares = "equally" in split ? splitEqually(e.amount, split.equally, e.payerId) : split.exactly;
+    if (new Set(shares.map((s) => s.memberId)).size !== shares.length) throw fail(400, "Each housemate can be listed once.");
+    if (shares.reduce((t, s) => t + s.amount, 0) !== e.amount) throw fail(400, "The shares don't add up to the total.");
+    needKnown([e.payerId, ...shares.map((s) => s.memberId)]);
+    return { expense: { ...e, shares }, photo };
+  };
+  const saveReceipt = (expenseId: number, photo: string | null | undefined) => {
+    if (photo === null) db.run("DELETE FROM receipts WHERE expense_id = ?", expenseId);
+    else if (photo) db.run("INSERT OR REPLACE INTO receipts VALUES (?, ?)", expenseId, Buffer.from(photo, "base64"));
+  };
+  app.post("/api/expenses", async (c) => {
+    const { expense, photo } = await readExpense(c);
+    db.tx(() => saveReceipt(house.saveExpense(db, expense), photo));
+    return state(c);
+  });
+  app.put("/api/expenses/:id", async (c) => {
+    const { expense, photo } = await readExpense(c);
+    db.tx(() => {
+      found(db.get("SELECT 1 FROM expenses WHERE id = ? AND NOT is_payment", param(c)));
+      saveReceipt(house.saveExpense(db, expense, param(c)), photo);
+    });
+    return state(c);
+  });
+  app.get("/api/expenses/:id/receipt", (c) => {
+    const row = db.get<{ jpeg: Uint8Array<ArrayBuffer> }>("SELECT jpeg FROM receipts WHERE expense_id = ?", param(c));
+    found(row);
+    return c.body(row!.jpeg, 200, { "content-type": "image/jpeg", "x-content-type-options": "nosniff" });
+  });
+  app.delete("/api/expenses/:id", (c) => {
+    found(db.run("DELETE FROM expenses WHERE id = ?", param(c)).changes);
+    return state(c);
+  });
+  app.post("/api/payments", async (c) => {
+    const p = await read(c, paymentInput);
+    if (p.from === p.to) throw fail(400, "Pick two different housemates.");
+    needKnown([p.from, p.to]);
+    const { amount } = p;
+    db.tx(() => house.saveExpense(db, {
+      description: "Payment", payerId: p.from, date: now(), isPayment: true, amount,
+      shares: [{ memberId: p.to, amount }],
+    }));
+    return state(c);
+  });
+
+  const setBillMembers = (billId: number, memberIds: number[]) => {
+    db.run("DELETE FROM bill_members WHERE bill_id = ?", billId);
+    for (const m of memberIds) db.run("INSERT INTO bill_members VALUES (?, ?)", billId, m);
+  };
+  app.post("/api/bills", async (c) => {
+    const b = await read(c, billInput);
+    needActive([b.payerId, ...b.memberIds]);
+    db.tx(() => {
+      const { id: billId } = db.run("INSERT INTO bills (description, amount, payer_id, day, next_on) VALUES (?, ?, ?, ?, ?)", b.description, b.amount, b.payerId, b.day, firstMonthly(now(), b.day));
+      setBillMembers(billId, b.memberIds);
+    });
+    return state(c);
+  });
+  app.put("/api/bills/:id", async (c) => {
+    const b = await read(c, billInput);
+    needActive([b.payerId, ...b.memberIds]);
+    house.postBills(db, now());
+    db.tx(() => {
+      const old = db.get<{ day: number; next_on: string }>("SELECT day, next_on FROM bills WHERE id = ?", param(c));
+      found(old);
+      // Move within the month already scheduled, so a month is never charged twice.
+      const nextOn = old!.day === b.day ? old!.next_on : firstMonthly(`${old!.next_on.slice(0, 7)}-01`, b.day);
+      db.run("UPDATE bills SET description = ?, amount = ?, payer_id = ?, day = ?, next_on = ? WHERE id = ?", b.description, b.amount, b.payerId, b.day, nextOn, param(c));
+      setBillMembers(param(c), b.memberIds);
+    });
+    return state(c);
+  });
+  app.delete("/api/bills/:id", (c) => {
+    found(db.run("DELETE FROM bills WHERE id = ?", param(c)).changes);
+    return state(c);
+  });
+
+  app.post("/api/supplies", async (c) => {
+    const s = await read(c, supplyInput);
+    db.run("INSERT INTO supplies (name, lasts_days, stocked_on) VALUES (?, ?, ?)", s.name, s.lastsDays, now());
+    return state(c);
+  });
+  app.put("/api/supplies/:id", async (c) => {
+    const s = await read(c, supplyInput);
+    found(db.run("UPDATE supplies SET name = ?, lasts_days = ? WHERE id = ?", s.name, s.lastsDays, param(c)).changes);
+    return state(c);
+  });
+  app.delete("/api/supplies/:id", (c) => {
+    found(db.run("DELETE FROM supplies WHERE id = ?", param(c)).changes);
+    return state(c);
+  });
+  app.post("/api/supplies/:id/out", (c) => {
+    const s = db.get<{ lasts_days: number; stocked_on: string; is_out: number }>("SELECT * FROM supplies WHERE id = ?", param(c));
+    found(s);
+    if (!s!.is_out) {
+      // Learn from what really happened: meet the old estimate halfway.
+      const lasted = Math.max(1, daysBetween(s!.stocked_on, now()));
+      db.run("UPDATE supplies SET is_out = 1, lasts_days = ? WHERE id = ?", Math.max(1, Math.round((s!.lasts_days + lasted) / 2)), param(c));
+    }
+    return state(c);
+  });
+  app.post("/api/supplies/:id/bought", async (c) => {
+    const { amount: cost } = await read(c, boughtInput);
+    const me = c.get("me");
+    db.tx(() => {
+      const s = db.get<{ name: string }>("SELECT name FROM supplies WHERE id = ?", param(c));
+      found(s);
+      db.run("UPDATE supplies SET stocked_on = ?, is_out = 0 WHERE id = ?", now(), param(c));
+      if (cost) house.saveExpense(db, { description: s!.name, amount: cost, payerId: me, date: now(), shares: splitEqually(cost, house.activeIds(db), me) });
+    });
+    return state(c);
+  });
+
+  app.all("/api/*", () => { throw fail(404, "There's nothing at that address."); });
+  return app;
+}
