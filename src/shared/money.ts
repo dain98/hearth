@@ -28,5 +28,11 @@ export function settle(balances: Map<number, number>): Transfer[] {
   return transfers;
 }
 
-export const currencyDigits = (currency: string) =>
-  new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
+// From ISO 4217. Browsers' own tables differ between versions, which would make the
+// same stored amount look 100 times bigger on one phone than on another.
+const DIGITS = new Map<string, number>([
+  ..."BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF".split(" ").map((c) => [c, 0] as const),
+  ..."BHD IQD JOD KWD LYD OMR TND".split(" ").map((c) => [c, 3] as const),
+  ["CLF", 4], ["UYW", 4],
+]);
+export const currencyDigits = (currency: string) => DIGITS.get(currency) ?? 2;

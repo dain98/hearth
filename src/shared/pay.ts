@@ -11,7 +11,8 @@ const PAYPAL_WHOLE = new Set(["HUF", "JPY", "TWD"]);
 export function payOptions(to: PayDetails, amount: number, currency: string, note: string): PayOption[] {
   const plain = (amount / 10 ** currencyDigits(currency)).toFixed(PAYPAL_WHOLE.has(currency) ? 0 : currencyDigits(currency));
   const options: PayOption[] = [];
-  if (to.paypal && PAYPAL.has(currency)) options.push({ service: "PayPal", to: to.paypal, url: `https://paypal.me/${to.paypal}/${plain}${currency}` });
+  const exact = !PAYPAL_WHOLE.has(currency) || amount % 10 ** currencyDigits(currency) === 0;
+  if (to.paypal && PAYPAL.has(currency) && exact) options.push({ service: "PayPal", to: to.paypal, url: `https://paypal.me/${to.paypal}/${plain}${currency}` });
   if (currency !== "USD") return options;
   if (to.venmo) options.push({ service: "Venmo", to: to.venmo, url: `https://venmo.com/${to.venmo}?txn=pay&amount=${plain}&note=${encodeURIComponent(note)}` });
   // Zelle lives inside each bank's app and has no link that takes an amount.

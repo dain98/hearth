@@ -52,10 +52,11 @@ function App() {
     try {
       setHouse(await call<House>(method, to, body));
     } catch (e) {
-      signedOut(e);
+      // A conflict means someone else changed this first, so show what it looks like now.
+      if (!signedOut(e) && e instanceof ApiError && e.status === 409) void load();
       throw e;
     }
-  }, [signedOut]);
+  }, [signedOut, load]);
 
   useEffect(() => {
     void load();

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReceiptFacts } from "../shared/receipt.ts";
 import type { VisionModels } from "../shared/types.ts";
+import { modelAddress } from "../shared/vision.ts";
 import { call, useHouse, useTask } from "./api.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { toJpeg } from "./photo.ts";
@@ -39,7 +40,7 @@ export function VisionSettings() {
   const [result, setResult] = useState("");
   const { busy, error, onSubmit, clearError } = useTask();
   const local = SERVICES.find((s) => s.url === service)?.local;
-  const keepsKey = !!saved?.hasKey && saved.url === url;
+  const keepsKey = !!saved?.hasKey && saved.url === modelAddress(url);
   const access = { url, ...((key || !keepsKey) && { key }) };
 
   const [found, setFound] = useState<VisionModels | null>(null);

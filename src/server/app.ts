@@ -5,7 +5,8 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { tooAlike, tooDark } from "../shared/colors.ts";
 import { daysBetween, firstMonthly } from "../shared/dates.ts";
-import { currencyDigits, splitEqually } from "../shared/money.ts";
+import { currencyDigits, settle, splitEqually } from "../shared/money.ts";
+import { modelAddress } from "../shared/vision.ts";
 import { turnInReturn, type Invite, type Session } from "../shared/types.ts";
 import { checkPassword, createInvite, createSession, hashPassword, hashToken, SESSION_DAYS } from "./auth.ts";
 import type { Db } from "./db.ts";
@@ -36,7 +37,7 @@ const houseInput = z.object({ currency, name: text("The house name", 40), timezo
 const photo = (max: number) => z.base64().max(max, "That photo is too large.").refine((b) => b.startsWith("/9j/"), "Photos have to be JPEGs.").nullable().optional();
 const visionService = z.object({
   url: z.string().trim().max(300).regex(/^https?:\/\//i, "The address has to start with http:// or https://").refine((u) => URL.canParse(u), "That address isn't valid.")
-    .transform((u) => u.replace(/\/+$/, "").replace(/\/chat\/completions$/, "")),
+    .transform(modelAddress),
   key: z.string().trim().max(400).regex(/^[\x21-\x7e]*$/, "That API key has characters it can't have. Copy it again.").optional(),
 });
 const visionInput = visionService.extend({ model: text("The model's name", 120) });
@@ -67,7 +68,8 @@ const expenseInput = z.object({
 });
 const paymentInput = z.object({ from: id, to: id, amount });
 const billInput = z.object({ description: text("The description"), amount, payerId: id, day: z.int().min(1).max(31), memberIds: ids });
-const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(730, "Enter two years or less.") });
+const MAX_DAYS = 730;
+const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(MAX_DAYS, "Enter two years or less.") });
 const boughtInput = z.object({ amount: amount.nullable() });
 
 export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }: { ntfy: Ntfy; setupCode?: string; clock?: () => Date }) {
@@ -140,8 +142,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
   app.post("/api/setup", async (c) => {
     const input = await read(c, setupInput);
     if (setupCode) {
-      // No housemate's name can hold a line break, so this never counts against one.
-      countTry("setup\ncode", "Too many tries. Wait 15 minutes.");
+      countTry("setup code", "Too many tries. Wait 15 minutes.");
       if (hashToken(input.code) !== hashToken(setupCode)) throw fail(403, "That setup code isn't right.");
     }
     const hash = await hashPassword(input.password);
@@ -156,10 +157,13 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
 
   app.post("/api/login", async (c) => {
     const input = await read(c, loginInput);
-    const key = input.name.toLowerCase();
-    countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
+    const wrong = () => fail(401, "That name and password don't match.");
     const m = db.get<MemberRow>("SELECT * FROM members WHERE active AND name = ?", input.name);
-    if (!m || !(await checkPassword(input.password, m.password_hash))) throw fail(401, "That name and password don't match.");
+    if (!m) throw wrong();
+    // Counting by housemate, not by what was typed, keeps this list small whatever strangers send.
+    const key = `housemate ${m.id}`;
+    countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
+    if (!(await checkPassword(input.password, m.password_hash))) throw wrong();
     failures.delete(key);
     signIn(c, m.id);
     return c.json({});
@@ -306,8 +310,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     found(leaving);
     const { id: leavingId, name } = leaving!;
     if (leavingId === c.get("me")) throw fail(400, "The host can't leave the house.");
+    house.postBills(db, now());
     db.tx(() => {
-      house.postBills(db, now());
       if (house.balances(db).get(leavingId)) throw fail(409, `Settle up with ${name} first, under Money.`);
       const bill = db.get<{ description: string }>("SELECT description FROM bills WHERE payer_id = ?", leavingId);
       if (bill) throw fail(409, `${name} pays the ${bill.description} bill. Choose another payer first, under Money.`);
@@ -397,7 +401,9 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
   app.post("/api/payments", async (c) => {
     const p = await read(c, paymentInput);
     if (p.from === p.to) throw fail(400, "Pick two different housemates.");
-    needKnown([p.from, p.to]);
+    // Everyone sees the same debt, so two people may both try to clear it.
+    const owed = settle(house.balances(db)).some((t) => t.from === p.from && t.to === p.to && t.amount === p.amount);
+    if (!owed) throw fail(409, "That debt has changed, or someone already marked it as paid.");
     const { amount } = p;
     db.tx(() => house.saveExpense(db, {
       description: "Payment", payerId: p.from, date: now(), isPayment: true, amount,
@@ -434,6 +440,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     return state(c);
   });
   app.delete("/api/bills/:id", (c) => {
+    house.postBills(db, now());
     found(db.run("DELETE FROM bills WHERE id = ?", param(c)).changes);
     return state(c);
   });
@@ -458,7 +465,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     if (!s!.is_out) {
       // Learn from what really happened: meet the old estimate halfway.
       const lasted = Math.max(1, daysBetween(s!.stocked_on, now()));
-      db.run("UPDATE supplies SET is_out = 1, lasts_days = ? WHERE id = ?", Math.max(1, Math.round((s!.lasts_days + lasted) / 2)), param(c));
+      db.run("UPDATE supplies SET is_out = 1, lasts_days = ? WHERE id = ?", Math.min(MAX_DAYS, Math.max(1, Math.round((s!.lasts_days + lasted) / 2))), param(c));
     }
     return state(c);
   });

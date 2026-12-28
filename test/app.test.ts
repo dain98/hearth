@@ -455,3 +455,38 @@ test("Ollama is asked what its models can do, one by one if its list doesn't say
     server.close();
   }
 });
+
+test("removing a housemate or a bill on the day it's due still adds that day's bill", async () => {
+  for (const [path, status] of [["/members/2", 409], ["/bills/1", 200]] as const) {
+    const { priya, on, house } = await household();
+    await priya("POST", "/bills", { description: "Rent", amount: 1000, payerId: 1, day: 5, memberIds: [1, 2] });
+    on("2027-01-05");
+    assert.equal((await priya("DELETE", path)).status, status);
+    assert.deepEqual((await house()).expenses.map((e) => e.date), ["2027-01-05"]);
+  }
+});
+
+test("a debt can only be marked as paid once, even from two screens", async () => {
+  const { priya, theo, house } = await household();
+  await priya("POST", "/expenses", { description: "Shop", amount: 1000, payerId: 1, date: "2026-12-28", split: { equally: [1, 2] } });
+  const debt = (await house()).transfers[0]!;
+  assert.equal((await theo("POST", "/payments", debt)).status, 200);
+  assert.equal((await priya("POST", "/payments", debt)).status, 409);
+  assert.deepEqual((await house()).transfers, []);
+});
+
+test("an item that outlasts its estimate by years can still be edited", async () => {
+  const { db, priya, house } = await household();
+  await priya("POST", "/supplies", { name: "Light bulbs", lastsDays: 700 });
+  db.run("UPDATE supplies SET stocked_on = '2023-01-01'");
+  await priya("POST", "/supplies/1/out");
+  const { lastsDays } = (await house()).supplies[0]!;
+  assert.equal((await priya("PUT", "/supplies/1", { name: "Bulbs", lastsDays })).status, 200);
+});
+
+test("signing in with an unknown or enormous name leaves nothing behind", async () => {
+  const { client } = await household();
+  const guess = client();
+  for (let i = 0; i < 12; i++) assert.equal((await guess("POST", "/login", { name: "Nobody", password: "wrong" })).status, 401);
+  assert.equal((await guess("POST", "/login", { name: "x".repeat(100_000), password: "wrong" })).status, 401);
+});

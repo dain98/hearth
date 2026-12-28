@@ -13,7 +13,7 @@ export const weekdayDate = format({ weekday: "short", day: "numeric", month: "sh
 export const monthYear = format({ month: "long", year: "numeric" });
 
 export const money = (amount: number, currency: string) =>
-  new Intl.NumberFormat(undefined, { style: "currency", currency }).format(amount / 10 ** currencyDigits(currency));
+  new Intl.NumberFormat(undefined, { style: "currency", currency, minimumFractionDigits: currencyDigits(currency), maximumFractionDigits: currencyDigits(currency) }).format(amount / 10 ** currencyDigits(currency));
 
 /** Reads "18.40" or "18,40" as 1840. NaN if it isn't a plain amount. */
 export function parseMoney(text: string, currency: string) {

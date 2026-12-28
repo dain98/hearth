@@ -177,8 +177,8 @@ function ChoreDialog({ chore, onClose }: { chore: Chore | null; onClose: () => v
         onClose();
       })}>
         <Field label="Chore"><input required maxLength={40} placeholder="Bathroom" value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <ScheduleField value={schedule} onChange={setSchedule} />
-        {needsStart(schedule) && <Field label="Starting from"><input type="date" required {...startLimits(house.today, house.week)} value={startOn} onChange={(e) => setStartOn(e.target.value)} /></Field>}
+        <ScheduleField value={schedule} onChange={(s) => { setSchedule(s); if (startOn < house.today) setStartOn(house.today); }} />
+        {needsStart(schedule) && <Field label="Starting from"><input type="date" required {...(startOn !== running && startLimits(house.today, house.week))} value={startOn} onChange={(e) => setStartOn(e.target.value)} /></Field>}
         <Rotation value={rotation} onChange={setRotation} />
         {several && rotation.length > 1 && (
           <Field label="Switch person">

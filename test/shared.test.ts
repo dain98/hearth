@@ -88,6 +88,9 @@ test("payment links carry the exact amount, and only where the service takes the
   assert.deepEqual(links(2177, "GBP"), [["PayPal", "https://paypal.me/TheoT/21.77GBP"]]);
   assert.deepEqual(links(1500, "JPY"), [["PayPal", "https://paypal.me/TheoT/1500JPY"]]);
   assert.deepEqual(links(30000, "KRW"), []);
+  // PayPal takes no fillér, so a link would ask for a different amount.
+  assert.deepEqual(links(1050, "HUF"), []);
+  assert.deepEqual(links(1100, "HUF"), [["PayPal", "https://paypal.me/TheoT/11HUF"]]);
 });
 
 test("receipts give up their total, date and shop", () => {
