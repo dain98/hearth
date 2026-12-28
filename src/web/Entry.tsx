@@ -32,9 +32,9 @@ function guessCurrency() {
   return known[region] ?? "EUR";
 }
 
-export function Setup({ onDone }: { onDone: () => void }) {
+export function Setup({ needsCode, onDone }: { needsCode: boolean; onDone: () => void }) {
   const [form, setForm] = useState({
-    houseName: "", name: "", password: "", color: firstFree([]), currency: guessCurrency(),
+    code: "", houseName: "", name: "", password: "", color: firstFree([]), currency: guessCurrency(),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   const { busy, error, onSubmit } = useTask();
@@ -44,6 +44,11 @@ export function Setup({ onDone }: { onDone: () => void }) {
       <h1>Set up your house</h1>
       <p>You'll be the host: you can invite housemates and reset their passwords.</p>
       <form onSubmit={onSubmit(async () => { await call("POST", "/setup", form); onDone(); })}>
+        {needsCode && (
+          <Field label="Setup code" hint="It's in the server's log. It proves this house is yours to set up.">
+            <input required autoComplete="off" autoCapitalize="none" spellCheck={false} value={form.code} onChange={(e) => set({ code: e.target.value })} />
+          </Field>
+        )}
         <Field label="What do you call the house?">
           <input maxLength={40} required placeholder="14 Alder Road" value={form.houseName} onChange={(e) => set({ houseName: e.target.value })} />
         </Field>

@@ -14,10 +14,10 @@ import { snapshot } from "../src/server/house.ts";
 import { reminderFor, sendReminders } from "../src/server/reminders.ts";
 
 // 2026-12-28 is a Monday.
-function start() {
+function start(setupCode?: string) {
   const db = new Db(":memory:");
   const clock = { now: new Date("2026-12-28T12:00:00Z") };
-  const app = createApp(db, { ntfy: { url: "http://127.0.0.1:1" }, clock: () => clock.now });
+  const app = createApp(db, { ntfy: { url: "http://127.0.0.1:1" }, setupCode, clock: () => clock.now });
   const client = () => {
     let cookie = "";
     return async (method: string, path: string, body?: unknown) => {
@@ -51,6 +51,19 @@ test("the API is closed without a session, and setup runs once", async () => {
   assert.equal((await stranger("DELETE", "/chores/1")).status, 401);
   assert.equal((await stranger("POST", "/setup", { houseName: "X", currency: "GBP", timezone: "UTC", name: "X", color: "#7dbbf2", password: "password3" })).status, 409);
   assert.equal((await app.request("/api/login", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" })).status, 415);
+});
+
+test("with a setup code, only someone who has it can claim the house, and guessing is cut off", async () => {
+  const setup = { houseName: "Alder", currency: "GBP", timezone: "UTC", name: "Priya", color: "#edbd45", password: "password1" };
+  const claim = (h: ReturnType<typeof start>, code?: string) => h.client()("POST", "/setup", { ...setup, code }).then((r) => r.status);
+  const h = start("open-sesame");
+  assert.equal((await h.client()("GET", "/session")).data.needsCode, true);
+  assert.equal(await claim(h), 403);
+  assert.equal(await claim(h, "guess"), 403);
+  assert.equal(await claim(h, " open-sesame "), 200);
+  const other = start("open-sesame");
+  for (let i = 0; i < 10; i++) assert.equal(await claim(other, `guess${i}`), 403);
+  assert.equal(await claim(other, "open-sesame"), 429);
 });
 
 test("turns rotate weekly and wrap", async () => {

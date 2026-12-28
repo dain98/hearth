@@ -29,7 +29,7 @@ const timezone = z.string().refine((tz) => { try { new Intl.DateTimeFormat("en",
 const currency = z.string().refine((c) => Intl.supportedValuesOf("currency").includes(c), "That currency isn't recognised.");
 
 const person = z.object({ name: text("Your name", 24), color, password });
-const setupInput = person.extend({ houseName: text("The house name", 40), currency, timezone });
+const setupInput = person.extend({ houseName: text("The house name", 40), currency, timezone, code: z.string().trim().max(200).default("") });
 const loginInput = z.object({ name: z.string().trim(), password: z.string().max(200) });
 const houseInput = z.object({ currency, name: text("The house name", 40), timezone, reminderHour: z.int().min(0).max(23) });
 /** A photo as base64, null to remove it, or absent to leave it as it is. */
@@ -70,10 +70,18 @@ const billInput = z.object({ description: text("The description"), amount, payer
 const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(730, "Enter two years or less.") });
 const boughtInput = z.object({ amount: amount.nullable() });
 
-export function createApp(db: Db, { ntfy, clock = () => new Date() }: { ntfy: Ntfy; clock?: () => Date }) {
+export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }: { ntfy: Ntfy; setupCode?: string; clock?: () => Date }) {
   const app = new Hono<Env>();
   const failures = new Map<string, { count: number; until: number }>();
 
+  /** Allows ten tries in 15 minutes. Counted before the check, so parallel guesses can't slip past the limit. */
+  const countTry = (key: string, message: string) => {
+    const time = clock().getTime();
+    for (const [k, f] of failures) if (f.until < time) failures.delete(k);
+    const past = failures.get(key) ?? { count: 0, until: time + 15 * 60_000 };
+    if (past.count >= 10) throw fail(429, message);
+    failures.set(key, { ...past, count: past.count + 1 });
+  };
   const read = async <T extends z.ZodType>(c: Context, schema: T): Promise<z.output<T>> => {
     const parsed = schema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) throw fail(400, parsed.error.issues[0]!.message);
@@ -127,10 +135,15 @@ export function createApp(db: Db, { ntfy, clock = () => new Date() }: { ntfy: Nt
     )?.id;
   };
 
-  app.get("/api/session", (c) => c.json<Session>({ needsSetup: !house.houseRow(db), signedIn: !!sessionMember(c) }));
+  app.get("/api/session", (c) => c.json<Session>({ needsSetup: !house.houseRow(db), needsCode: !!setupCode, signedIn: !!sessionMember(c) }));
 
   app.post("/api/setup", async (c) => {
     const input = await read(c, setupInput);
+    if (setupCode) {
+      // No housemate's name can hold a line break, so this never counts against one.
+      countTry("setup\ncode", "Too many tries. Wait 15 minutes.");
+      if (hashToken(input.code) !== hashToken(setupCode)) throw fail(403, "That setup code isn't right.");
+    }
     const hash = await hashPassword(input.password);
     const memberId = db.tx(() => {
       if (house.houseRow(db)) throw fail(409, "This house is already set up. Sign in instead.");
@@ -144,12 +157,7 @@ export function createApp(db: Db, { ntfy, clock = () => new Date() }: { ntfy: Nt
   app.post("/api/login", async (c) => {
     const input = await read(c, loginInput);
     const key = input.name.toLowerCase();
-    const time = clock().getTime();
-    for (const [k, f] of failures) if (f.until < time) failures.delete(k);
-    const past = failures.get(key) ?? { count: 0, until: time + 15 * 60_000 };
-    if (past.count >= 10) throw fail(429, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
-    // Counted before the check so parallel guesses can't slip past the limit.
-    failures.set(key, { ...past, count: past.count + 1 });
+    countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
     const m = db.get<MemberRow>("SELECT * FROM members WHERE active AND name = ?", input.name);
     if (!m || !(await checkPassword(input.password, m.password_hash))) throw fail(401, "That name and password don't match.");
     failures.delete(key);

@@ -44,7 +44,7 @@ export type House = {
 };
 /** `sure` is false when a service lists its models without saying which can read images. */
 export type VisionModels = { sure: boolean; models: { id: string; name: string }[] };
-export type Session = { needsSetup: boolean; signedIn: boolean };
+export type Session = { needsSetup: boolean; needsCode: boolean; signedIn: boolean };
 export type Invite = { houseName: string; resetFor: string | null; takenColors: string[] };
 
 /** What someone gives back when they're handed a turn: their next one after it. */

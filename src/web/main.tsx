@@ -33,7 +33,7 @@ function App() {
   const signedOut = useCallback((e: unknown) => {
     if (!(e instanceof ApiError) || e.status !== 401) return false;
     setHouse(null);
-    setSession({ needsSetup: false, signedIn: false });
+    setSession({ needsSetup: false, needsCode: false, signedIn: false });
     return true;
   }, []);
 
@@ -77,7 +77,7 @@ function App() {
 
   if (path.startsWith("/join/")) return <Join token={path.slice("/join/".length)} onDone={entered} />;
   if (!session) return offline ? <main className="alone"><h1>{offline}</h1><button onClick={load}>Try again</button></main> : null;
-  if (session.needsSetup) return <Setup onDone={entered} />;
+  if (session.needsSetup) return <Setup needsCode={session.needsCode} onDone={entered} />;
   if (!house) return <Login onDone={entered} />;
 
   const link = (to: string) => (e: MouseEvent) => {

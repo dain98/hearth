@@ -1,11 +1,20 @@
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createApp } from "./app.ts";
 import { createInvite } from "./auth.ts";
 import { Db } from "./db.ts";
+import { houseRow } from "./house.ts";
 import { sendReminders } from "./reminders.ts";
 
-const db = new Db(process.env.HEARTH_DB ?? "data/hearth.db");
+const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+const onRailway = !!process.env.RAILWAY_ENVIRONMENT_ID;
+if (onRailway && !volume) {
+  console.error("Hearth needs somewhere to keep its data, or every deploy would erase the house. Attach a volume to this service in Railway, mounted at /data, then deploy again.");
+  process.exit(1);
+}
+const db = new Db(volume ? join(volume, "hearth.db") : process.env.HEARTH_DB ?? "data/hearth.db");
 
 if (process.argv[2] === "reset-password") {
   const m = db.get<{ id: number }>("SELECT id FROM members WHERE active AND name = ?", process.argv[3] ?? "");
@@ -18,7 +27,9 @@ if (process.argv[2] === "reset-password") {
 }
 
 const ntfy = { url: process.env.HEARTH_NTFY_URL ?? "https://ntfy.sh", token: process.env.HEARTH_NTFY_TOKEN };
-const app = createApp(db, { ntfy });
+// On Railway a new house is on the public internet at once, so there is always a code.
+const setupCode = process.env.HEARTH_SETUP_CODE || (onRailway ? randomBytes(5).toString("hex") : undefined);
+const app = createApp(db, { ntfy, setupCode });
 app.use("/assets/*", async (c, next) => {
   await next();
   if (c.res.ok) c.header("cache-control", "public, max-age=31536000, immutable");
@@ -32,7 +43,10 @@ app.use("*", serveStatic({ root: "dist/web" }));
 app.get("*", serveStatic({ path: "dist/web/index.html" }));
 
 const port = Number(process.env.PORT ?? 4870);
-const server = serve({ fetch: app.fetch, port }, () => console.log(`Hearth is listening on port ${port}`));
+const server = serve({ fetch: app.fetch, port }, () => {
+  console.log(`Hearth is listening on port ${port}`);
+  if (setupCode && !houseRow(db)) console.log(`Open Hearth to set up your house. Setup code: ${setupCode}`);
+});
 
 let sending = false;
 const tick = async () => {

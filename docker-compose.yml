@@ -1,18 +1,20 @@
 services:
   hearth:
-    build: .
+    image: ghcr.io/dain98/hearth:latest
     restart: unless-stopped
     ports:
-      - "4870:4870"
+      - "${HEARTH_PORT:-4870}:4870"
     volumes:
       - hearth:/data
     extra_hosts:
       # Lets Hearth reach a model running on this machine, such as Ollama.
       - "host.docker.internal:host-gateway"
     environment:
+      # Set this if strangers can reach the address before you do. Setting up the house then asks for it.
+      HEARTH_SETUP_CODE: ${HEARTH_SETUP_CODE:-}
       # Where chore reminders are sent. Point this at your own ntfy server if you run one.
-      HEARTH_NTFY_URL: https://ntfy.sh
-      # HEARTH_NTFY_TOKEN: tk_...
+      HEARTH_NTFY_URL: ${HEARTH_NTFY_URL:-https://ntfy.sh}
+      HEARTH_NTFY_TOKEN: ${HEARTH_NTFY_TOKEN:-}
 
 volumes:
   hearth:
