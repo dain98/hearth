@@ -297,17 +297,23 @@ test("anyone can edit a note, but not over a change they haven't seen", async ()
   assert.deepEqual((await house(theo)).notes.map((n) => n.title), ["bins", "Wi-Fi"]);
 
   on("2026-12-30");
-  assert.equal((await theo("PUT", "/notes/1", { title: "Wi-Fi", body: "Password: new", revision: 1 })).status, 200);
+  assert.equal((await theo("PUT", "/notes/1", { title: "Wi-Fi", body: " Password: new ", revision: 1 })).status, 200);
   const late = await priya("PUT", "/notes/1", { title: "Wi-Fi", body: "Password: other", revision: 1 });
   assert.equal(late.status, 409);
   assert.match(late.data.error, /^Theo changed this note/);
-  assert.deepEqual((await house()).notes[1], { id: 1, title: "Wi-Fi", body: "Password: new", editedBy: 2, editedOn: "2026-12-30", revision: 2 });
+  assert.deepEqual((await house()).notes[1], { id: 1, title: "Wi-Fi", body: " Password: new ", editedBy: 2, editedOn: "2026-12-30", revision: 2 });
 
   assert.equal((await priya("DELETE", "/members/2")).status, 200);
   assert.equal((await house()).notes[1]!.editedBy, 2);
-  assert.equal((await priya("DELETE", "/notes/1")).status, 200);
+  assert.equal((await priya("DELETE", "/notes/1/1")).status, 409);
+  assert.equal((await priya("DELETE", "/notes/1/2")).status, 200);
+  assert.equal((await priya("DELETE", "/notes/1/2")).status, 404);
   assert.equal((await priya("PUT", "/notes/1", { title: "Wi-Fi", body: "", revision: 2 })).status, 404);
-  assert.deepEqual((await house()).notes.map((n) => n.title), ["bins"]);
+
+  await priya("DELETE", "/notes/2/1");
+  await priya("POST", "/notes", { title: "Landlord", body: "" });
+  assert.equal((await priya("PUT", "/notes/2", { title: "bins", body: "", revision: 1 })).status, 404);
+  assert.deepEqual((await house()).notes.map((n) => n.title), ["Landlord"]);
 });
 
 test("supplies learn from running out, and buying splits the cost", async () => {

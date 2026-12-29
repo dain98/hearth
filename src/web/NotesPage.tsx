@@ -1,11 +1,9 @@
 import { useState } from "react";
+import { splitLinks } from "../shared/links.ts";
 import type { Note } from "../shared/types.ts";
 import { useHouse, useTask } from "./api.ts";
 import { dayMonth, memberOf } from "./format.ts";
 import { Dialog, ErrorNote, Field, Remove } from "./ui.tsx";
-
-/** Splitting on this puts the links at the odd positions. Punctuation after a link isn't part of it. */
-const link = /(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'])/i;
 
 export function NotesPage() {
   const { house } = useHouse();
@@ -25,7 +23,7 @@ export function NotesPage() {
               <h2>{n.title}</h2>
               <button className="quiet" aria-label={`Edit ${n.title}`} onClick={() => setEditing(n)}>Edit</button>
             </div>
-            {n.body && <p className="note-body">{n.body.split(link).map((part, i) => (i % 2 ? <a key={i} href={part} target="_blank" rel="noreferrer">{part}</a> : part))}</p>}
+            {n.body && <p className="note-body">{splitLinks(n.body).map((part, i) => (i % 2 ? <a key={i} href={part} target="_blank" rel="noreferrer">{part}</a> : part))}</p>}
             <small>Edited by {n.editedBy === house.me.id ? "you" : memberOf(house, n.editedBy).name}, {dayMonth(n.editedOn)}</small>
           </li>
         ))}
@@ -46,12 +44,12 @@ function NoteDialog({ note, onClose }: { note: Note | null; onClose: () => void 
         await (note ? act("PUT", `/notes/${note.id}`, { title, body, revision: note.revision }) : act("POST", "/notes", { title, body }));
         onClose();
       })}>
-        <Field label="Title"><input required maxLength={80} placeholder="Wi-Fi" value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
-        <Field label="Note"><textarea rows={8} maxLength={5000} value={body} onChange={(e) => setBody(e.target.value)} /></Field>
+        <Field label="Title"><input required readOnly={busy} maxLength={80} placeholder="Wi-Fi" value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
+        <Field label="Note"><textarea readOnly={busy} rows={8} maxLength={5000} value={body} onChange={(e) => setBody(e.target.value)} /></Field>
         <ErrorNote>{error}</ErrorNote>
         <button disabled={busy}>{note ? "Save note" : "Add note"}</button>
       </form>
-      {note && <Remove label="Delete note" confirm={`Delete ${note.title} for everyone?`} path={`/notes/${note.id}`} onDone={onClose} />}
+      {note && <Remove label="Delete note" confirm={`Delete ${note.title} for everyone?`} path={`/notes/${note.id}/${note.revision}`} onDone={onClose} />}
     </Dialog>
   );
 }

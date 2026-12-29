@@ -112,8 +112,9 @@ export const migrations = [
   // A bill's members have an amount, a percent (in hundredths), or neither when it's split equally.
   "ALTER TABLE bill_members ADD COLUMN amount INTEGER",
   "ALTER TABLE bill_members ADD COLUMN percent INTEGER",
+  // An id is never used twice, so an old copy of a deleted note can't overwrite a newer one.
   `CREATE TABLE notes (
-    id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
     edited_by INTEGER NOT NULL REFERENCES members(id), edited_on TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
   )`,
 ];

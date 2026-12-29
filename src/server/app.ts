@@ -71,7 +71,7 @@ const expenseInput = z.object({
 const paymentInput = z.object({ from: id, to: id, amount, after: id });
 const billInput = z.object({ description: text("The description"), amount, payerId: id, day: z.int().min(1).max(31), split: z.union([split, z.object({ percentages: shares })]) });
 const MAX_DAYS = 730;
-const noteInput = z.object({ title: text("The title", 80), body: z.string().trim().max(5000, "The note is too long.") });
+const noteInput = z.object({ title: text("The title", 80), body: z.string().max(5000, "The note is too long.") });
 const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(MAX_DAYS, "Enter two years or less.") });
 const boughtInput = z.object({ amount: amount.nullable() });
 
@@ -509,19 +509,21 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     db.run("INSERT INTO notes (title, body, edited_by, edited_on) VALUES (?, ?, ?, ?)", n.title, n.body, c.get("me"), now());
     return state(c);
   });
+  /** Why a change to a note didn't apply: it's gone, or someone else changed it first. */
+  const noteChanged = (noteId: number) => {
+    const editor = db.get<{ name: string }>("SELECT m.name FROM notes n JOIN members m ON m.id = n.edited_by WHERE n.id = ?", noteId);
+    found(editor);
+    return fail(409, `${editor!.name} changed this note while you had it open. Copy anything you want to keep, then close it and open the new version.`);
+  };
   app.put("/api/notes/:id", async (c) => {
     const n = await read(c, noteInput.extend({ revision: z.int() }));
     const { changes } = db.run("UPDATE notes SET title = ?, body = ?, edited_by = ?, edited_on = ?, revision = revision + 1 WHERE id = ? AND revision = ?",
       n.title, n.body, c.get("me"), now(), param(c), n.revision);
-    if (!changes) {
-      const editor = db.get<{ name: string }>("SELECT m.name FROM notes n JOIN members m ON m.id = n.edited_by WHERE n.id = ?", param(c));
-      found(editor);
-      throw fail(409, `${editor!.name} changed this note while you had it open. Copy anything you want to keep, then close it and edit the new version.`);
-    }
+    if (!changes) throw noteChanged(param(c));
     return state(c);
   });
-  app.delete("/api/notes/:id", (c) => {
-    found(db.run("DELETE FROM notes WHERE id = ?", param(c)).changes);
+  app.delete("/api/notes/:id/:revision", (c) => {
+    if (!db.run("DELETE FROM notes WHERE id = ? AND revision = ?", param(c), param(c, "revision")).changes) throw noteChanged(param(c));
     return state(c);
   });
 
