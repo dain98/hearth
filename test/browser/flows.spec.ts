@@ -137,3 +137,13 @@ test("a payment form left open still notices the same payment made elsewhere", a
   await dialog.getByRole("button", { name: "Record payment" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Someone just recorded that same payment");
 });
+
+test("a payment from someone who owes you is suggested the right way round", async ({ page, context }) => {
+  await fillHouse(context.request);
+  const { today } = await (await context.request.get("/api/house")).json();
+  await context.request.post("/api/expenses", { data: { description: "Sofa", amount: 90_000, payerId: 1, date: today, split: { equally: [1, 2, 3] } } });
+  await page.goto("/money");
+  await page.getByRole("button", { name: "Record another payment" }).click();
+  await expect(page.getByLabel("Who paid?").locator("option:checked")).toHaveText(/Allen|Noah/);
+  await expect(page.getByLabel("Who did they pay?").locator("option:checked")).toHaveText("Dain (you)");
+});

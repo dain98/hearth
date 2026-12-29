@@ -131,11 +131,13 @@ function RecordPayment({ onClose }: { onClose: () => void }) {
   // What was on screen when this opened. The page refreshes underneath, which must not hide a duplicate.
   const [after] = useState(house.ledger);
   const owing = house.balances.filter((b) => b.amount).map((b) => b.memberId);
-  const [from, setFrom] = useState(house.me.id);
-  const [to, setTo] = useState(() => {
-    const owed = house.transfers.find((t) => t.from === house.me.id) ?? house.transfers.find((t) => t.to !== house.me.id);
-    return owed?.to ?? house.members.find((m) => m.id !== house.me.id && (m.active || owing.includes(m.id)))!.id;
+  // Both people come from the same suggestion, so that the money goes the right way.
+  const [suggested] = useState(() => {
+    const mine = house.transfers.find((t) => t.from === house.me.id) ?? house.transfers.find((t) => t.to === house.me.id) ?? house.transfers[0];
+    return mine ?? { from: house.me.id, to: house.members.find((m) => m.active && m.id !== house.me.id)!.id };
   });
+  const [from, setFrom] = useState(suggested.from);
+  const [to, setTo] = useState(suggested.to);
   const [amount, setAmount] = useState("");
   const { busy, error, onSubmit } = useTask();
   return (

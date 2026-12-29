@@ -508,6 +508,9 @@ test("someone who has left can clear an old debt but can't be given a new one", 
   assert.equal(await pay(), 409);
   assert.equal((await priya("POST", "/expenses", shop)).status, 400);
   await priya("DELETE", "/expenses/2");
+  const { ledger: after } = await house();
+  assert.equal((await priya("POST", "/payments", { from: 1, to: 2, amount: 1000, after })).status, 409);
+  assert.equal((await priya("POST", "/payments", { from: 2, to: 1, amount: 1001, after })).status, 409);
   assert.equal(await pay(), 200);
   assert.deepEqual((await house()).transfers, []);
 });

@@ -404,10 +404,11 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     const p = await read(c, paymentInput);
     if (p.from === p.to) throw fail(400, "Pick two different housemates.");
     needKnown([p.from, p.to]);
-    // Someone who has left can still settle an old debt, but not take on a new one.
+    // Someone who has left can only settle what's still open, not end up owing or owed something new.
     const active = new Set(house.activeIds(db));
     const balances = house.balances(db);
-    if ([p.from, p.to].some((m) => !active.has(m) && !balances.get(m))) throw fail(409, "One of those housemates has left, and is settled up.");
+    if (!active.has(p.from) && p.amount > -balances.get(p.from)!) throw fail(409, "The person paying has left, and doesn't owe that much.");
+    if (!active.has(p.to) && p.amount > balances.get(p.to)!) throw fail(409, "The person being paid has left, and isn't owed that much.");
     // Both people see the same debt and may both record it. Whether it still matches the suggested
     // payments doesn't matter: the money may already have been sent.
     const twice = db.get("SELECT 1 FROM expenses e JOIN shares s ON s.expense_id = e.id WHERE is_payment AND e.entry > ? AND payer_id = ? AND s.member_id = ? AND e.amount = ?", p.after, p.from, p.to, p.amount);
