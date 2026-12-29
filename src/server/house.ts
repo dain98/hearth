@@ -1,7 +1,7 @@
 import { addDays, dateInWeek, daysBetween, localNow, nextMonthly, weekOf } from "../shared/dates.ts";
 import { ALL, apportion, settle, shareOut, type Share, type Split } from "../shared/money.ts";
 import { lastSlotBefore, slots, startFrom, type Schedule, type Slot, type TurnBy } from "../shared/schedule.ts";
-import type { Bill, Chore, Expense, House, Member, Supply, Turn } from "../shared/types.ts";
+import type { Bill, Chore, Expense, House, Member, Note, Supply, Turn } from "../shared/types.ts";
 import type { Db } from "./db.ts";
 
 type HouseRow = { name: string; currency: string; timezone: string; reminder_hour: number; vision_url: string | null; vision_model: string | null; vision_key: string | null; ledger: number };
@@ -207,5 +207,6 @@ export function snapshot(db: Db, memberId: number, now: Date, ntfyServer: string
     })),
     balances: [...owed].map(([id, amount]) => ({ memberId: id, amount })),
     transfers: settle(owed), bills: getBills(db), supplies: getSupplies(db, date),
+    notes: db.all<Note>("SELECT id, title, body, edited_by AS editedBy, edited_on AS editedOn, revision FROM notes ORDER BY title COLLATE NOCASE, id"),
   };
 }

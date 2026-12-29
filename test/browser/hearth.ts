@@ -58,4 +58,5 @@ export async function fillHouse(request: APIRequestContext) {
   await send(request, "POST", "/expenses", { description: "Weekly shop", amount: 6543, payerId: 3, date: today, split: { equally: [1, 2, 3] } });
   await send(request, "POST", "/bills", { description: "Rent", amount: 240_000, payerId: 1, day: soon, split: { equally: [1, 2, 3] } });
   await send(request, "POST", "/supplies", { name: "Toilet roll", lastsDays: 14 });
+  await send(request, "POST", "/notes", { title: "Wi-Fi", body: `Network: Alder\nHelp: https://example.com/${"router".repeat(20)}.` });
 }

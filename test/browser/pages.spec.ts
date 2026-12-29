@@ -20,13 +20,13 @@ for (const [size, viewport] of [["computer", { width: 1280, height: 900 }], ["ph
     expect.soft(await problems(page), "setup").toEqual([]);
 
     await fillHouse(context.request);
-    for (const path of ["/", "/money", "/supplies", "/house"]) {
+    for (const path of ["/", "/money", "/supplies", "/notes", "/house"]) {
       await page.goto(path);
       await expect(page.getByRole("navigation")).toBeVisible();
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${path} scrolls sideways`).toBeLessThanOrEqual(0);
       expect.soft(await problems(page), path).toEqual([]);
     }
-    for (const [path, button] of [["/", "Add chore"], ["/money", "Add expense"], ["/money", "Add monthly bill"], ["/money", "Record another payment"], ["/supplies", "Add item"]] as const) {
+    for (const [path, button] of [["/", "Add chore"], ["/money", "Add expense"], ["/money", "Add monthly bill"], ["/money", "Record another payment"], ["/supplies", "Add item"], ["/notes", "Add note"], ["/notes", "Edit Wi-Fi"]] as const) {
       await page.goto(path);
       await page.getByRole("button", { name: button }).click();
       await expect(page.getByRole("dialog")).toBeVisible();

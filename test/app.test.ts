@@ -288,6 +288,28 @@ test("removing the only person on a bill asks first, so the bill never vanishes"
   }
 });
 
+test("anyone can edit a note, but not over a change they haven't seen", async () => {
+  const { priya, theo, on, house } = await household();
+  assert.equal((await priya("POST", "/notes", { title: " ", body: "x" })).status, 400);
+  assert.equal((await priya("POST", "/notes", { title: "Wi-Fi", body: "x".repeat(5001) })).status, 400);
+  await priya("POST", "/notes", { title: "Wi-Fi", body: "Network: Alder\nPassword: old" });
+  await priya("POST", "/notes", { title: "bins", body: "" });
+  assert.deepEqual((await house(theo)).notes.map((n) => n.title), ["bins", "Wi-Fi"]);
+
+  on("2026-12-30");
+  assert.equal((await theo("PUT", "/notes/1", { title: "Wi-Fi", body: "Password: new", revision: 1 })).status, 200);
+  const late = await priya("PUT", "/notes/1", { title: "Wi-Fi", body: "Password: other", revision: 1 });
+  assert.equal(late.status, 409);
+  assert.match(late.data.error, /^Theo changed this note/);
+  assert.deepEqual((await house()).notes[1], { id: 1, title: "Wi-Fi", body: "Password: new", editedBy: 2, editedOn: "2026-12-30", revision: 2 });
+
+  assert.equal((await priya("DELETE", "/members/2")).status, 200);
+  assert.equal((await house()).notes[1]!.editedBy, 2);
+  assert.equal((await priya("DELETE", "/notes/1")).status, 200);
+  assert.equal((await priya("PUT", "/notes/1", { title: "Wi-Fi", body: "", revision: 2 })).status, 404);
+  assert.deepEqual((await house()).notes.map((n) => n.title), ["bins"]);
+});
+
 test("supplies learn from running out, and buying splits the cost", async () => {
   const { priya, on, house } = await household();
   await priya("POST", "/supplies", { name: "Toilet roll", lastsDays: 30 });

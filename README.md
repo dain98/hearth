@@ -1,6 +1,6 @@
 ![Hearth: chores, bills and supplies for a shared home](docs/banner.png)
 
-A self-hosted app for a shared home. It takes turns on chores, splits bills and shared purchases, and estimates when supplies run out. Reminders come from the house, so nobody has to nag.
+A self-hosted app for a shared home. It takes turns on chores, splits bills and shared purchases, estimates when supplies run out, and keeps the notes everyone needs. Reminders come from the house, so nobody has to nag.
 
 ## Run it with Docker
 

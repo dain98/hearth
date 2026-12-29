@@ -112,6 +112,10 @@ export const migrations = [
   // A bill's members have an amount, a percent (in hundredths), or neither when it's split equally.
   "ALTER TABLE bill_members ADD COLUMN amount INTEGER",
   "ALTER TABLE bill_members ADD COLUMN percent INTEGER",
+  `CREATE TABLE notes (
+    id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL,
+    edited_by INTEGER NOT NULL REFERENCES members(id), edited_on TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
+  )`,
 ];
 
 export class Db {

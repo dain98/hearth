@@ -71,6 +71,7 @@ const expenseInput = z.object({
 const paymentInput = z.object({ from: id, to: id, amount, after: id });
 const billInput = z.object({ description: text("The description"), amount, payerId: id, day: z.int().min(1).max(31), split: z.union([split, z.object({ percentages: shares })]) });
 const MAX_DAYS = 730;
+const noteInput = z.object({ title: text("The title", 80), body: z.string().trim().max(5000, "The note is too long.") });
 const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(MAX_DAYS, "Enter two years or less.") });
 const boughtInput = z.object({ amount: amount.nullable() });
 
@@ -500,6 +501,27 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
       db.run("UPDATE supplies SET stocked_on = ?, is_out = 0 WHERE id = ?", now(), param(c));
       if (cost) house.saveExpense(db, { description: s!.name, amount: cost, payerId: me, date: now(), shares: splitEqually(cost, house.activeIds(db), me) });
     });
+    return state(c);
+  });
+
+  app.post("/api/notes", async (c) => {
+    const n = await read(c, noteInput);
+    db.run("INSERT INTO notes (title, body, edited_by, edited_on) VALUES (?, ?, ?, ?)", n.title, n.body, c.get("me"), now());
+    return state(c);
+  });
+  app.put("/api/notes/:id", async (c) => {
+    const n = await read(c, noteInput.extend({ revision: z.int() }));
+    const { changes } = db.run("UPDATE notes SET title = ?, body = ?, edited_by = ?, edited_on = ?, revision = revision + 1 WHERE id = ? AND revision = ?",
+      n.title, n.body, c.get("me"), now(), param(c), n.revision);
+    if (!changes) {
+      const editor = db.get<{ name: string }>("SELECT m.name FROM notes n JOIN members m ON m.id = n.edited_by WHERE n.id = ?", param(c));
+      found(editor);
+      throw fail(409, `${editor!.name} changed this note while you had it open. Copy anything you want to keep, then close it and edit the new version.`);
+    }
+    return state(c);
+  });
+  app.delete("/api/notes/:id", (c) => {
+    found(db.run("DELETE FROM notes WHERE id = ?", param(c)).changes);
     return state(c);
   });
 
