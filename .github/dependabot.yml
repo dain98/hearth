@@ -7,6 +7,10 @@ updates:
     cooldown: { default-days: 7 }
     groups:
       minor: { update-types: [minor, patch] }
+    ignore:
+      # Stays at the oldest Node version we support, so newer features fail the type check.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
