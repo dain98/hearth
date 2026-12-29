@@ -30,7 +30,7 @@ When the deploy finishes, open the service's address and enter the `HEARTH_SETUP
 
 Keep it at one replica, with app sleeping off so that reminders are sent. Expect a few seconds of downtime on each update, because a volume can only be used by one copy at a time.
 
-If you build the service yourself instead, attach a volume at `/data`, set the healthcheck path to `/api/session`, and press Deploy. Hearth won't run on Railway without a volume, because every deploy would erase the house. Railway may still show such a deploy as successful, but the log says what's missing.
+If you build the service yourself instead, attach a volume at `/data`, set the healthcheck path to `/api/session`, press Deploy, and generate a domain under Networking. Hearth won't run on Railway without a volume, because every deploy would erase the house. Railway may still show such a deploy as successful, but the log says what's missing.
 
 ## Settings
 
