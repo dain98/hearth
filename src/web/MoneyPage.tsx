@@ -303,7 +303,7 @@ function PaidBill({ bill, onDone }: { bill: Bill; onDone: () => void }) {
       <p>Add {money(bill.amount, house.currency)} to Spending now, paid by {bill.payerId === house.me.id ? "you" : memberOf(house, bill.payerId).name}. That month won't be added again. If the amount or payer was different, change it in Spending afterwards.</p>
       <div className="actions">
         {[bill.missedOn, bill.nextOn].map((on) => on && (
-          <button key={on} type="button" className="quiet" disabled={busy} onClick={() => run(async () => { await act("POST", `/bills/${bill.id}/paid`, { on }); onDone(); })}>Add {month(on)}'s, due {dayMonth(on)}</button>
+          <button key={on} type="button" className="quiet" disabled={busy} onClick={() => run(async () => { await act("POST", `/bills/${bill.id}/paid`, { on, amount: bill.amount, payerId: bill.payerId }); onDone(); })}>Add {month(on)}'s, due {dayMonth(on)}</button>
         ))}
         <button type="button" className="quiet" onClick={() => setOpen(false)}>Cancel</button>
       </div>

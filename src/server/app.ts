@@ -4,7 +4,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { tooAlike, tooDark } from "../shared/colors.ts";
-import { daysBetween, firstMonthly } from "../shared/dates.ts";
+import { daysBetween, firstMonthly, previousMonthly } from "../shared/dates.ts";
 import { ALL, currencyDigits, shareOut, splitEqually, type Split } from "../shared/money.ts";
 import { modelAddress } from "../shared/vision.ts";
 import { turnInReturn, type Invite, type Session } from "../shared/types.ts";
@@ -446,7 +446,9 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
   app.post("/api/bills", async (c) => {
     const b = await readBill(c);
     db.tx(() => {
-      const { id: billId } = db.run("INSERT INTO bills (description, note, amount, payer_id, day, next_on) VALUES (?, ?, ?, ?, ?, ?)", b.description, b.note ?? "", b.amount, b.payerId, b.day, firstMonthly(now(), b.day));
+      const nextOn = firstMonthly(now(), b.day);
+      const { id: billId } = db.run("INSERT INTO bills (description, note, amount, payer_id, day, next_on, missed_on) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        b.description, b.note ?? "", b.amount, b.payerId, b.day, nextOn, previousMonthly(nextOn, b.day));
       house.setBillSplit(db, billId, b.split);
     });
     return state(c);
@@ -465,11 +467,12 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     return state(c);
   });
   app.post("/api/bills/:id/paid", async (c) => {
-    const { on } = await read(c, z.object({ on: date }));
+    const paid = await read(c, z.object({ on: date, amount, payerId: id }));
     house.postBills(db, now());
-    const result = db.tx(() => house.addPaidBill(db, param(c), on, now()));
+    const result = db.tx(() => house.addPaidBill(db, param(c), paid, now()));
     found(result !== "gone");
     if (result === "added") throw fail(409, "That month has already been added to Spending, or the bill's day was changed.");
+    if (result === "changed") throw fail(409, "Someone changed this bill while you had it open. Close it and open it again.");
     return state(c);
   });
   app.delete("/api/bills/:id", (c) => {

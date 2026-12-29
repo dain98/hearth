@@ -268,29 +268,36 @@ test("expenses and bills have their own notes, and a bill's isn't copied into sp
 test("a bill that's already been paid can be added early, but each month only once", async () => {
   const { priya, theo, on, house } = await household();
   const rent = { description: "Rent", amount: 90000, payerId: 1, day: 5, split: { equally: [1, 2] } };
-  const paid = async (due: string, as = priya) => (await as("POST", "/bills/1/paid", { on: due })).status;
+  const paid = async (due: string, as = priya, seen = {}) => (await as("POST", "/bills/1/paid", { on: due, amount: 90000, payerId: 1, ...seen })).status;
   const spent = async () => (await house()).expenses.map((e) => e.date);
+  const due = async () => { const b = (await house()).bills[0]!; return [b.missedOn, b.nextOn]; };
   await priya("POST", "/bills", rent);
-  let b = (await house()).bills[0]!;
-  assert.deepEqual([b.missedOn, b.nextOn], ["2026-12-05", "2027-01-05"]);
+  assert.deepEqual(await due(), ["2026-12-05", "2027-01-05"]);
+  assert.equal(await paid("2027-01-05", theo, { amount: 80000 }), 409);
+  assert.equal(await paid("2027-01-05", theo, { payerId: 2 }), 409);
+  assert.deepEqual(await spent(), []);
 
-  assert.equal(await paid("2026-12-05"), 200);
-  assert.equal(await paid("2026-12-05", theo), 409);
-  b = (await house()).bills[0]!;
-  assert.deepEqual([b.missedOn, b.nextOn], [null, "2027-01-05"]);
   assert.equal(await paid("2027-01-05"), 200);
   assert.equal(await paid("2027-01-05", theo), 409);
+  assert.deepEqual(await due(), ["2026-12-05", "2027-02-05"]);
+  assert.equal(await paid("2026-12-05"), 200);
+  assert.equal(await paid("2026-12-05", theo), 409);
   assert.equal(await paid("2027-03-05"), 409);
+  assert.deepEqual(await due(), [null, "2027-02-05"]);
   assert.deepEqual(await spent(), ["2026-12-28", "2026-12-05"]);
-  assert.equal((await house()).bills[0]!.nextOn, "2027-02-05");
 
   await priya("PUT", "/bills/1", { ...rent, day: 20 });
-  b = (await house()).bills[0]!;
-  assert.deepEqual([b.missedOn, b.nextOn], [null, "2027-02-20"]);
+  assert.deepEqual(await due(), [null, "2027-02-20"]);
   on("2027-02-21");
   assert.equal(await paid("2027-02-20"), 409);
   assert.deepEqual(await spent(), ["2027-02-20", "2026-12-28", "2026-12-05"]);
-  assert.equal((await priya("POST", "/bills/9/paid", { on: "2027-03-20" })).status, 404);
+  assert.equal((await priya("POST", "/bills/9/paid", { on: "2027-03-20", amount: 1, payerId: 1 })).status, 404);
+
+  // The month before it was listed stops being offered once the bill is added on its own day.
+  await priya("POST", "/bills", { ...rent, description: "Water", day: 25 });
+  assert.equal((await house()).bills.find((b) => b.description === "Water")!.missedOn, "2027-01-25");
+  on("2027-02-25");
+  assert.equal((await house()).bills.find((b) => b.description === "Water")!.missedOn, null);
 });
 
 test("a bill keeps its exact shares every month, until they're changed or someone leaves", async () => {

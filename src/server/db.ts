@@ -119,9 +119,8 @@ export const migrations = [
   )`,
   "ALTER TABLE expenses ADD COLUMN note TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE bills ADD COLUMN note TEXT NOT NULL DEFAULT ''",
-  // The due date last added to spending, worked out from the names for bills that came before this.
-  `ALTER TABLE bills ADD COLUMN last_on TEXT;
-  UPDATE bills SET last_on = (SELECT MAX(date) FROM expenses e WHERE e.description = bills.description AND NOT is_payment AND date < next_on)`,
+  // Null for bills from before this, because nothing says which months of theirs were added.
+  "ALTER TABLE bills ADD COLUMN missed_on TEXT",
 ];
 
 export class Db {
