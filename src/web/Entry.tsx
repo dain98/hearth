@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Invite } from "../shared/types.ts";
+import type { Invite, Session } from "../shared/types.ts";
 import { call, useTask } from "./api.ts";
 import { ColorPicker, firstFree } from "./ColorPicker.tsx";
 import { CurrencySelect, ErrorNote, Field, thread } from "./ui.tsx";
@@ -72,7 +72,11 @@ export function Login({ onDone }: { onDone: () => void }) {
   return (
     <Towel color={SKY}>
       <h1>Sign in to Hearth</h1>
-      <form onSubmit={onSubmit(async () => { await call("POST", "/login", { name, password }); onDone(); })}>
+      <form onSubmit={onSubmit(async () => {
+        await call("POST", "/login", { name, password });
+        if (!(await call<Session>("GET", "/session")).signedIn) throw new Error("Your browser didn't keep you signed in. Allow cookies for this address, then try again.");
+        onDone();
+      })}>
         <Field label="Your name"><input autoComplete="username" required value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <Field label="Password" hint="Forgotten it? Ask the host for a reset link.">
           <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />

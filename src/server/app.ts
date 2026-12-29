@@ -110,10 +110,14 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     const clash = db.all<{ name: string; color: string }>("SELECT name, color FROM members WHERE active AND id != ?", except).find((m) => tooAlike(m.color, wanted));
     if (clash) throw fail(409, `That's too close to ${clash.name}'s colour. Pick another.`);
   };
+  // Browsers share cookies between ports and won't let a plain HTTP page replace a secure one,
+  // so HTTP and HTTPS each get their own name.
+  const isHttps = (c: Context) => c.req.header("x-forwarded-proto") === "https" || c.req.url.startsWith("https:");
+  const cookieName = (c: Context) => isHttps(c) ? "hearth" : "hearth-http";
   const signIn = (c: Context, memberId: number) =>
-    setCookie(c, "hearth", createSession(db, memberId, clock().getTime()), {
+    setCookie(c, cookieName(c), createSession(db, memberId, clock().getTime()), {
       httpOnly: true, sameSite: "Strict", path: "/", maxAge: SESSION_DAYS * 86_400,
-      secure: c.req.header("x-forwarded-proto") === "https" || c.req.url.startsWith("https:"),
+      secure: isHttps(c),
     });
   const state = (c: Context<Env>) => c.json(house.snapshot(db, c.get("me"), clock(), ntfy.url));
   const now = () => house.today(db, clock());
@@ -132,7 +136,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
   });
 
   const sessionMember = (c: Context) => {
-    const token = getCookie(c, "hearth");
+    const token = getCookie(c, cookieName(c));
     return token && db.get<{ id: number }>(
       "SELECT m.id FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token_hash = ? AND s.expires_at > ? AND m.active", hashToken(token), clock().getTime(),
     )?.id;
@@ -219,8 +223,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
   app.get("/api/house", state);
 
   app.post("/api/logout", (c) => {
-    db.run("DELETE FROM sessions WHERE token_hash = ?", hashToken(getCookie(c, "hearth")!));
-    deleteCookie(c, "hearth", { path: "/" });
+    db.run("DELETE FROM sessions WHERE token_hash = ?", hashToken(getCookie(c, cookieName(c))!));
+    deleteCookie(c, cookieName(c), { path: "/", secure: isHttps(c) });
     return c.json({});
   });
 
@@ -282,7 +286,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
       needFree(null, input.color, me.id);
       db.run("UPDATE members SET color = ?, ntfy_topic = ?, paypal = ?, venmo = ?, zelle = ?, password_hash = ? WHERE id = ?", input.color, input.ntfyTopic, input.paypal, input.venmo, input.zelle, hash, me.id);
       if (input.avatar !== undefined) db.run("UPDATE members SET avatar = ? WHERE id = ?", input.avatar, me.id);
-      if (input.newPassword) db.run("DELETE FROM sessions WHERE member_id = ? AND token_hash != ?", me.id, hashToken(getCookie(c, "hearth")!));
+      if (input.newPassword) db.run("DELETE FROM sessions WHERE member_id = ? AND token_hash != ?", me.id, hashToken(getCookie(c, cookieName(c))!));
     });
     return state(c);
   });
