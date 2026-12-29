@@ -7,6 +7,7 @@ import { active } from "./format.ts";
 import { HousePage } from "./HousePage.tsx";
 import { Join, Login, Setup } from "./Entry.tsx";
 import { MoneyPage } from "./MoneyPage.tsx";
+import { NotesPage } from "./NotesPage.tsx";
 import { RotaPage } from "./RotaPage.tsx";
 import { SuppliesPage } from "./SuppliesPage.tsx";
 import { thread } from "./ui.tsx";
@@ -15,6 +16,7 @@ const pages = [
   { path: "/", name: "Rota", Page: RotaPage },
   { path: "/money", name: "Money", Page: MoneyPage },
   { path: "/supplies", name: "Supplies", Page: SuppliesPage },
+  { path: "/notes", name: "Notes", Page: NotesPage },
   { path: "/house", name: "House", Page: HousePage },
 ];
 

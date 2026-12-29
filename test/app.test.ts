@@ -240,6 +240,31 @@ test("bills catch up on missed months once each, and moving the day never double
   assert.equal((await dates()).length, 3);
 });
 
+test("expenses and bills have their own notes, and a bill's isn't copied into spending", async () => {
+  const { priya, on, house } = await household();
+  const split = { equally: [1, 2] };
+  const shop = { description: "Shop", amount: 1000, payerId: 1, date: "2026-12-28", split };
+  const rent = { description: "Rent", amount: 90000, payerId: 1, day: 5, split };
+  assert.equal((await priya("POST", "/expenses", { ...shop, note: "x".repeat(501) })).status, 400);
+  await priya("POST", "/expenses", shop);
+  await priya("POST", "/bills", { ...rent, note: " Reference: 14\nPaid by transfer " });
+  let h = await house();
+  assert.deepEqual([h.expenses[0]!.note, h.bills[0]!.note], ["", "Reference: 14\nPaid by transfer"]);
+
+  await priya("PUT", "/expenses/1", { ...shop, note: "For the party" });
+  on("2027-01-06");
+  h = await house();
+  assert.deepEqual(h.expenses.map((e) => [e.description, e.note]), [["Rent", ""], ["Shop", "For the party"]]);
+  await priya("PUT", "/expenses/1", { ...shop, amount: 1200 });
+  await priya("PUT", "/bills/1", { ...rent, amount: 95000 });
+  h = await house();
+  assert.deepEqual([h.expenses[1]!.note, h.bills[0]!.note], ["For the party", "Reference: 14\nPaid by transfer"]);
+  await priya("PUT", "/expenses/1", { ...shop, note: "" });
+  await priya("PUT", "/bills/1", { ...rent, note: "" });
+  assert.equal((await house()).expenses[1]!.note, "");
+  assert.equal((await house()).bills[0]!.note, "");
+});
+
 test("a bill keeps its exact shares every month, until they're changed or someone leaves", async () => {
   const { priya, on, house } = await household();
   const share = (one: number, two: number) => ({ exactly: [{ memberId: 1, amount: one }, { memberId: 2, amount: two }] });
@@ -286,6 +311,34 @@ test("removing the only person on a bill asks first, so the bill never vanishes"
     assert.equal((await priya("DELETE", "/members/2")).status, 409);
     assert.equal((await house()).bills.length, 1);
   }
+});
+
+test("anyone can edit a note, but not over a change they haven't seen", async () => {
+  const { priya, theo, on, house } = await household();
+  assert.equal((await priya("POST", "/notes", { title: " ", body: "x" })).status, 400);
+  assert.equal((await priya("POST", "/notes", { title: "Wi-Fi", body: "x".repeat(5001) })).status, 400);
+  await priya("POST", "/notes", { title: "Wi-Fi", body: "Network: Alder\nPassword: old" });
+  await priya("POST", "/notes", { title: "bins", body: "" });
+  assert.deepEqual((await house(theo)).notes.map((n) => n.title), ["bins", "Wi-Fi"]);
+
+  on("2026-12-30");
+  assert.equal((await theo("PUT", "/notes/1", { title: "Wi-Fi", body: " Password: new ", revision: 1 })).status, 200);
+  const late = await priya("PUT", "/notes/1", { title: "Wi-Fi", body: "Password: other", revision: 1 });
+  assert.equal(late.status, 409);
+  assert.match(late.data.error, /^Theo changed this note/);
+  assert.deepEqual((await house()).notes[1], { id: 1, title: "Wi-Fi", body: " Password: new ", editedBy: 2, editedOn: "2026-12-30", revision: 2 });
+
+  assert.equal((await priya("DELETE", "/members/2")).status, 200);
+  assert.equal((await house()).notes[1]!.editedBy, 2);
+  assert.equal((await priya("DELETE", "/notes/1/1")).status, 409);
+  assert.equal((await priya("DELETE", "/notes/1/2")).status, 200);
+  assert.equal((await priya("DELETE", "/notes/1/2")).status, 404);
+  assert.equal((await priya("PUT", "/notes/1", { title: "Wi-Fi", body: "", revision: 2 })).status, 404);
+
+  await priya("DELETE", "/notes/2/1");
+  await priya("POST", "/notes", { title: "Landlord", body: "" });
+  assert.equal((await priya("PUT", "/notes/2", { title: "bins", body: "", revision: 1 })).status, 404);
+  assert.deepEqual((await house()).notes.map((n) => n.title), ["Landlord"]);
 });
 
 test("supplies learn from running out, and buying splits the cost", async () => {

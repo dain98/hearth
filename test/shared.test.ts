@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { firstMonthly, localNow, nextMonthly, weekdayOf, weekOf } from "../src/shared/dates.ts";
 import { PALETTE, tooAlike, tooDark } from "../src/shared/colors.ts";
+import { splitLinks } from "../src/shared/links.ts";
 import { rebalance, settle, splitEqually } from "../src/shared/money.ts";
 import { payOptions } from "../src/shared/pay.ts";
 import { readReceiptText } from "../src/shared/receipt.ts";
@@ -113,4 +114,13 @@ test("moving one percentage keeps the others in proportion, leaves locked ones a
   assert.deepEqual(move([4000, 3000, 3000], 2, 9000, [1]), [4000, 6000, 0]);
   assert.deepEqual(move([4000, 6000], 2, 1000, [1]), [4000, 6000]);
   for (let to = 0; to <= 10000; to += 37) assert.equal(move([3333, 3333, 3334], 2, to).reduce((a, b) => a + b), 10000);
+});
+
+test("links in notes keep their own brackets, but not the punctuation around them", () => {
+  const links = (text: string) => { const parts = splitLinks(text); assert.equal(parts.join(""), text); return parts.filter((_, i) => i % 2); };
+  assert.deepEqual(links("Bins: https://example.com/bins?week=1. Router (http://192.168.1.1/), or [https://a.test/x]!"),
+    ["https://example.com/bins?week=1", "http://192.168.1.1/", "https://a.test/x"]);
+  assert.deepEqual(links("(https://en.wikipedia.org/wiki/It_(novel)) http://[::1] http://[::1]:8080/a."),
+    ["https://en.wikipedia.org/wiki/It_(novel)", "http://[::1]", "http://[::1]:8080/a"]);
+  assert.deepEqual(links("javascript:alert(1) https:// ftp://x.test"), []);
 });

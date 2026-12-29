@@ -38,7 +38,8 @@ button:disabled, .disabled { opacity: .45; cursor: default; }
 .button input[type="file"] { position: absolute; inset: 0; min-height: 0; opacity: 0; cursor: pointer; }
 .button:focus-within { outline: 3px solid var(--linen); outline-offset: 3px; }
 .button input::file-selector-button { cursor: pointer; }
-input, select { font: inherit; color: var(--linen); background: var(--cloth); border: 2px solid var(--seam); border-radius: 3px; min-height: 46px; padding: 8px 12px; width: 100%; min-width: 0; }
+input, select, textarea { font: inherit; color: var(--linen); background: var(--cloth); border: 2px solid var(--seam); border-radius: 3px; min-height: 46px; padding: 8px 12px; width: 100%; min-width: 0; }
+textarea { display: block; resize: vertical; line-height: inherit; }
 input::placeholder { color: var(--faded); opacity: .75; }
 input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; flex: none; margin: 0; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
@@ -119,6 +120,7 @@ button.row, button.row:hover { font-weight: 400; text-align: left; color: var(--
 button.row:hover { border-color: var(--faded); }
 .row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .row > span small { display: block; }
+.row > span .note { white-space: pre-wrap; color: var(--linen); }
 .row time { width: 4.2em; flex: none; color: var(--faded); align-self: flex-start; }
 .row b { text-align: right; }
 .row.settle { flex-wrap: wrap; }
@@ -145,6 +147,11 @@ button.row:hover { border-color: var(--faded); }
 .link { display: grid; gap: 10px; max-width: 620px; }
 .copy { width: 100%; }
 .copy input { flex: 1 1 200px; width: auto; }
+
+.notes li { padding: 20px 0; border-bottom: 2px solid var(--fold); }
+.notes .section-head { margin-bottom: 6px; }
+.notes h2 { min-width: 0; overflow-wrap: anywhere; }
+.note-body { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 8px; }
 
 /* A bolt of cloth that gets shorter as the item is used up. */
 .supplies li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) 11em auto; gap: 8px 24px; align-items: center; padding: 16px 0; border-bottom: 2px solid var(--fold); }

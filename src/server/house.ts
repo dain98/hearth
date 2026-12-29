@@ -1,7 +1,7 @@
 import { addDays, dateInWeek, daysBetween, localNow, nextMonthly, weekOf } from "../shared/dates.ts";
 import { ALL, apportion, settle, shareOut, type Share, type Split } from "../shared/money.ts";
 import { lastSlotBefore, slots, startFrom, type Schedule, type Slot, type TurnBy } from "../shared/schedule.ts";
-import type { Bill, Chore, Expense, House, Member, Supply, Turn } from "../shared/types.ts";
+import type { Bill, Chore, Expense, House, Member, Note, Supply, Turn } from "../shared/types.ts";
 import type { Db } from "./db.ts";
 
 type HouseRow = { name: string; currency: string; timezone: string; reminder_hour: number; vision_url: string | null; vision_model: string | null; vision_key: string | null; ledger: number };
@@ -119,16 +119,16 @@ export function balances(db: Db) {
   );
 }
 
-export type ExpenseInput = { description: string; amount: number; payerId: number; date: string; isPayment?: boolean; shares: Share[] };
+export type ExpenseInput = { description: string; note?: string; amount: number; payerId: number; date: string; isPayment?: boolean; shares: Share[] };
 
 export function saveExpense(db: Db, e: ExpenseInput, id?: number) {
   if (id === undefined) {
     db.run("UPDATE house SET ledger = ledger + 1");
-    id = db.run("INSERT INTO expenses (description, amount, payer_id, date, is_payment, entry) VALUES (?, ?, ?, ?, ?, (SELECT ledger FROM house))",
-      e.description, e.amount, e.payerId, e.date, e.isPayment ? 1 : 0).id;
+    id = db.run("INSERT INTO expenses (description, note, amount, payer_id, date, is_payment, entry) VALUES (?, ?, ?, ?, ?, ?, (SELECT ledger FROM house))",
+      e.description, e.note ?? "", e.amount, e.payerId, e.date, e.isPayment ? 1 : 0).id;
   } else {
-    db.run("UPDATE expenses SET description = ?, amount = ?, payer_id = ?, date = ? WHERE id = ?",
-      e.description, e.amount, e.payerId, e.date, id);
+    db.run("UPDATE expenses SET description = ?, note = COALESCE(?, note), amount = ?, payer_id = ?, date = ? WHERE id = ?",
+      e.description, e.note ?? null, e.amount, e.payerId, e.date, id);
     db.run("DELETE FROM shares WHERE expense_id = ?", id);
   }
   for (const s of e.shares) if (s.amount) db.run("INSERT INTO shares VALUES (?, ?, ?)", id, s.memberId, s.amount);
@@ -136,7 +136,7 @@ export function saveExpense(db: Db, e: ExpenseInput, id?: number) {
 }
 
 const getBills = (db: Db): Bill[] =>
-  db.all<Omit<Bill, "split">>("SELECT id, description, amount, payer_id AS payerId, day, next_on AS nextOn FROM bills ORDER BY next_on, id").map((b) => {
+  db.all<Omit<Bill, "split">>("SELECT id, description, note, amount, payer_id AS payerId, day, next_on AS nextOn FROM bills ORDER BY next_on, id").map((b) => {
     const rows = db.all<{ memberId: number; amount: number | null; percent: number | null }>("SELECT member_id AS memberId, amount, percent FROM bill_members WHERE bill_id = ? ORDER BY member_id", b.id);
     const exactly = rows.flatMap(({ memberId, amount }) => amount === null ? [] : [{ memberId, amount }]);
     const percentages = rows.flatMap(({ memberId, percent }) => percent === null ? [] : [{ memberId, amount: percent }]);
@@ -198,7 +198,7 @@ export function snapshot(db: Db, memberId: number, now: Date, ntfyServer: string
       .map((m): Member => ({ id: m.id, name: m.name, color: m.color, avatar: m.avatar, isHost: !!m.is_host, active: !!m.active, paypal: m.paypal, venmo: m.venmo, zelle: m.zelle })),
     chores: getChores(db, date),
     expenses: db.all<Omit<Expense, "shares" | "isPayment" | "hasReceipt"> & { isPayment: number; hasReceipt: number }>(`
-      SELECT id, description, amount, payer_id AS payerId, date, is_payment AS isPayment,
+      SELECT id, description, note, amount, payer_id AS payerId, date, is_payment AS isPayment,
         EXISTS (SELECT 1 FROM receipts WHERE expense_id = expenses.id) AS hasReceipt
       FROM expenses ORDER BY date DESC, id DESC`,
     ).map((e) => ({
@@ -207,5 +207,6 @@ export function snapshot(db: Db, memberId: number, now: Date, ntfyServer: string
     })),
     balances: [...owed].map(([id, amount]) => ({ memberId: id, amount })),
     transfers: settle(owed), bills: getBills(db), supplies: getSupplies(db, date),
+    notes: db.all<Note>("SELECT id, title, body, edited_by AS editedBy, edited_on AS editedOn, revision FROM notes ORDER BY title COLLATE NOCASE, id"),
   };
 }

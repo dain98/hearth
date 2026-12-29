@@ -24,13 +24,15 @@ export type Chore = {
   next: Turn;
 };
 export type Expense = {
-  id: number; description: string; amount: number; payerId: number; date: string;
+  id: number; description: string; note: string; amount: number; payerId: number; date: string;
   isPayment: boolean; hasReceipt: boolean; shares: Share[];
 };
 export type Bill = {
-  id: number; description: string; amount: number; payerId: number; day: number; nextOn: string; split: Split;
+  id: number; description: string; note: string; amount: number; payerId: number; day: number; nextOn: string; split: Split;
 };
 export type Supply = { id: number; name: string; lastsDays: number; stockedOn: string; daysLeft: number; needed: boolean; out: boolean };
+/** `revision` goes up with every edit, so an edit made from an older copy can be refused. */
+export type Note = { id: number; title: string; body: string; editedBy: number; editedOn: string; revision: number };
 
 export type House = {
   me: { id: number; ntfyTopic: string | null };
@@ -42,7 +44,7 @@ export type House = {
   vision: { url: string; model: string; hasKey: boolean } | null;
   members: Member[]; chores: Chore[];
   expenses: Expense[]; balances: { memberId: number; amount: number }[]; transfers: Transfer[]; bills: Bill[];
-  supplies: Supply[];
+  supplies: Supply[]; notes: Note[];
 };
 /** `sure` is false when a service lists its models without saying which can read images. */
 export type VisionModels = { sure: boolean; models: { id: string; name: string }[] };

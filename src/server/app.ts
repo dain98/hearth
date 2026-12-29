@@ -64,13 +64,16 @@ const choreInput = z.object({ name: text("The chore's name", 40), schedule, turn
 const turnInput = z.union([z.object({ done: z.boolean() }), z.object({ memberId: id, swap: z.boolean().default(false) })]);
 const shares = z.array(z.object({ memberId: id, amount: z.int().min(0) })).min(1).max(50);
 const split = z.union([z.object({ equally: ids }), z.object({ exactly: shares })]);
+/** Left out by pages opened before notes existed, which mustn't clear one. */
+const moneyNote = z.string().trim().max(500, "The note is too long.").optional();
 const expenseInput = z.object({
-  description: text("The description"), amount, payerId: id, date, receipt: photo(5_500_000), split,
+  description: text("The description"), note: moneyNote, amount, payerId: id, date, receipt: photo(5_500_000), split,
 });
 /** `after` is the ledger number on the sender's screen when they started. */
 const paymentInput = z.object({ from: id, to: id, amount, after: id });
-const billInput = z.object({ description: text("The description"), amount, payerId: id, day: z.int().min(1).max(31), split: z.union([split, z.object({ percentages: shares })]) });
+const billInput = z.object({ description: text("The description"), note: moneyNote, amount, payerId: id, day: z.int().min(1).max(31), split: z.union([split, z.object({ percentages: shares })]) });
 const MAX_DAYS = 730;
+const noteInput = z.object({ title: text("The title", 80), body: z.string().max(5000, "The note is too long.") });
 const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(MAX_DAYS, "Enter two years or less.") });
 const boughtInput = z.object({ amount: amount.nullable() });
 
@@ -443,7 +446,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
   app.post("/api/bills", async (c) => {
     const b = await readBill(c);
     db.tx(() => {
-      const { id: billId } = db.run("INSERT INTO bills (description, amount, payer_id, day, next_on) VALUES (?, ?, ?, ?, ?)", b.description, b.amount, b.payerId, b.day, firstMonthly(now(), b.day));
+      const { id: billId } = db.run("INSERT INTO bills (description, note, amount, payer_id, day, next_on) VALUES (?, ?, ?, ?, ?, ?)", b.description, b.note ?? "", b.amount, b.payerId, b.day, firstMonthly(now(), b.day));
       house.setBillSplit(db, billId, b.split);
     });
     return state(c);
@@ -456,7 +459,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
       found(old);
       // Move within the month already scheduled, so a month is never charged twice.
       const nextOn = old!.day === b.day ? old!.next_on : firstMonthly(`${old!.next_on.slice(0, 7)}-01`, b.day);
-      db.run("UPDATE bills SET description = ?, amount = ?, payer_id = ?, day = ?, next_on = ? WHERE id = ?", b.description, b.amount, b.payerId, b.day, nextOn, param(c));
+      db.run("UPDATE bills SET description = ?, note = COALESCE(?, note), amount = ?, payer_id = ?, day = ?, next_on = ? WHERE id = ?", b.description, b.note ?? null, b.amount, b.payerId, b.day, nextOn, param(c));
       house.setBillSplit(db, param(c), b.split);
     });
     return state(c);
@@ -500,6 +503,29 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
       db.run("UPDATE supplies SET stocked_on = ?, is_out = 0 WHERE id = ?", now(), param(c));
       if (cost) house.saveExpense(db, { description: s!.name, amount: cost, payerId: me, date: now(), shares: splitEqually(cost, house.activeIds(db), me) });
     });
+    return state(c);
+  });
+
+  app.post("/api/notes", async (c) => {
+    const n = await read(c, noteInput);
+    db.run("INSERT INTO notes (title, body, edited_by, edited_on) VALUES (?, ?, ?, ?)", n.title, n.body, c.get("me"), now());
+    return state(c);
+  });
+  /** Why a change to a note didn't apply: it's gone, or someone else changed it first. */
+  const noteChanged = (noteId: number) => {
+    const editor = db.get<{ name: string }>("SELECT m.name FROM notes n JOIN members m ON m.id = n.edited_by WHERE n.id = ?", noteId);
+    found(editor);
+    return fail(409, `${editor!.name} changed this note while you had it open. Copy anything you want to keep, then close it and open the new version.`);
+  };
+  app.put("/api/notes/:id", async (c) => {
+    const n = await read(c, noteInput.extend({ revision: z.int() }));
+    const { changes } = db.run("UPDATE notes SET title = ?, body = ?, edited_by = ?, edited_on = ?, revision = revision + 1 WHERE id = ? AND revision = ?",
+      n.title, n.body, c.get("me"), now(), param(c), n.revision);
+    if (!changes) throw noteChanged(param(c));
+    return state(c);
+  });
+  app.delete("/api/notes/:id/:revision", (c) => {
+    if (!db.run("DELETE FROM notes WHERE id = ? AND revision = ?", param(c), param(c, "revision")).changes) throw noteChanged(param(c));
     return state(c);
   });
 
