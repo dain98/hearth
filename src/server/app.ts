@@ -111,9 +111,9 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     if (clash) throw fail(409, `That's too close to ${clash.name}'s colour. Pick another.`);
   };
   // Browsers share cookies between ports and won't let a plain HTTP page replace a secure one,
-  // so HTTP and HTTPS each get their own name.
+  // so HTTP and HTTPS each get their own name. Browsers only accept __Host- cookies over HTTPS.
   const isHttps = (c: Context) => c.req.header("x-forwarded-proto") === "https" || c.req.url.startsWith("https:");
-  const cookieName = (c: Context) => isHttps(c) ? "hearth" : "hearth-http";
+  const cookieName = (c: Context) => isHttps(c) ? "__Host-hearth" : "hearth-http";
   const signIn = (c: Context, memberId: number) =>
     setCookie(c, cookieName(c), createSession(db, memberId, clock().getTime()), {
       httpOnly: true, sameSite: "Strict", path: "/", maxAge: SESSION_DAYS * 86_400,

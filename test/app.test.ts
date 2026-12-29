@@ -63,7 +63,7 @@ test("signing in over HTTP and HTTPS uses separate cookies, so neither blocks th
   const http = await login("http"), https = await login("https");
   assert.notEqual(http.split("=")[0], https.split("=")[0]);
   assert.doesNotMatch(http, /Secure/);
-  assert.match(https, /Secure/);
+  assert.match(https, /^__Host-.*Path=\/.*Secure/);
   const cookie = `${https.split(";")[0]}; ${http.split(";")[0]}`;
   const signedIn = async (proto: string) => ((await (await app.request("/api/session", { headers: { cookie, "x-forwarded-proto": proto } })).json()) as any).signedIn;
   assert.equal((await app.request("/api/logout", { method: "POST", headers: { "content-type": "application/json", cookie, "x-forwarded-proto": "http" }, body: "{}" })).status, 200);
