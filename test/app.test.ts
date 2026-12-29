@@ -53,6 +53,23 @@ test("the API is closed without a session, and setup runs once", async () => {
   assert.equal((await app.request("/api/login", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" })).status, 415);
 });
 
+test("signing in over HTTP and HTTPS uses separate cookies, so neither blocks the other", async () => {
+  const { app } = await household();
+  const login = async (proto: string) => {
+    const res = await app.request("/api/login", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-proto": proto }, body: JSON.stringify({ name: "Priya", password: "password1" }) });
+    assert.equal(res.status, 200);
+    return res.headers.get("set-cookie")!;
+  };
+  const http = await login("http"), https = await login("https");
+  assert.notEqual(http.split("=")[0], https.split("=")[0]);
+  assert.doesNotMatch(http, /Secure/);
+  assert.match(https, /^__Host-.*Path=\/.*Secure/);
+  const cookie = `${https.split(";")[0]}; ${http.split(";")[0]}`;
+  const signedIn = async (proto: string) => ((await (await app.request("/api/session", { headers: { cookie, "x-forwarded-proto": proto } })).json()) as any).signedIn;
+  assert.equal((await app.request("/api/logout", { method: "POST", headers: { "content-type": "application/json", cookie, "x-forwarded-proto": "http" }, body: "{}" })).status, 200);
+  assert.deepEqual([await signedIn("http"), await signedIn("https")], [false, true]);
+});
+
 test("with a setup code, only someone who has it can claim the house, and guessing is cut off", async () => {
   const setup = { houseName: "Alder", currency: "GBP", timezone: "UTC", name: "Priya", color: "#edbd45", password: "password1" };
   const claim = (h: ReturnType<typeof start>, code?: string) => h.client()("POST", "/setup", { ...setup, code }).then((r) => r.status);
