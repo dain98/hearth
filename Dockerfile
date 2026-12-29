@@ -1,12 +1,12 @@
 # The build only makes JavaScript, so it runs natively whatever the target is.
-FROM --platform=$BUILDPLATFORM node:24-alpine AS build
+FROM --platform=$BUILDPLATFORM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:24-alpine
+FROM node:26-alpine
 WORKDIR /app
 ENV NODE_ENV=production HEARTH_DB=/data/hearth.db
 RUN apk add --no-cache su-exec
