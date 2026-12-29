@@ -1,0 +1,149 @@
+import { expect } from "@playwright/test";
+import { fillHouse, test } from "./hearth.ts";
+
+test("a new house: set up, add a chore, invite someone, share a cost, sign back in", async ({ page, browser }) => {
+  await page.goto("/");
+  await page.getByLabel("What do you call the house?").fill("Alder Road");
+  await page.getByLabel("Currency").selectOption("USD");
+  await page.getByLabel("Your name").fill("Dain");
+  await page.getByLabel("Password").fill("password1");
+  await page.getByRole("button", { name: "Set up house" }).click();
+
+  await page.getByRole("button", { name: "Add chore" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Chore", { exact: true }).fill("Bins");
+  await dialog.getByRole("button", { name: "Add chore" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Your turn: Bins");
+  await page.getByRole("button", { name: "Mark as done: Bins" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing left for you this week");
+
+  await page.getByRole("link", { name: "House", exact: true }).click();
+  await page.getByRole("button", { name: "Invite housemate" }).click();
+  const link = await page.getByLabel("Link").inputValue();
+  const guest = await (await browser.newContext()).newPage();
+  await guest.goto(link);
+  await guest.getByLabel("Your name").fill("Allen");
+  await guest.getByLabel("Password").fill("password2");
+  await guest.getByRole("button", { name: "Join house" }).click();
+  await expect(guest.getByRole("heading", { level: 1 })).toHaveText("Nothing left for you this week");
+  await guest.context().close();
+
+  await page.goto("/money");
+  await page.getByRole("button", { name: "Add expense" }).click();
+  await dialog.getByLabel("What was it for?").fill("Pizza");
+  await dialog.getByLabel("Amount (USD)").fill("24.50");
+  await dialog.getByRole("button", { name: "Add expense" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("You're owed $12.25");
+  await page.getByRole("button", { name: "Mark as paid" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Everyone is settled up");
+
+  await page.goto("/house");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Your name").fill("dain");
+  await page.getByLabel("Password").fill("password1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Chores" })).toBeVisible();
+});
+
+test("people in a chore can be dragged, moved by keyboard and slid away", async ({ page, context }) => {
+  await fillHouse(context.request);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Add chore" }).click();
+  const people = page.getByRole("group", { name: "People" });
+  const rows = people.locator(".slide");
+  const names = () => people.locator(".person").allTextContents();
+  await expect(rows).toHaveCount(3);
+
+  const box = (await rows.nth(2).boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 2 * 56, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(names).toEqual([expect.stringContaining("Noah"), "You", "Allen"]);
+
+  await rows.nth(0).press("ArrowDown");
+  await expect.poll(async () => (await names())[1]).toContain("Noah");
+
+  await rows.nth(2).press("ArrowRight");
+  await people.getByRole("button", { name: "Delete Allen" }).click();
+  await expect(rows).toHaveCount(2);
+});
+
+test("a receipt photo fills in the shop, total and date", async ({ page, context }) => {
+  await fillHouse(context.request);
+  await page.goto("/money");
+  const photo = await page.evaluate(() => {
+    const year = new Date().getUTCFullYear() - 1;
+    const canvas = Object.assign(document.createElement("canvas"), { width: 700, height: 560 });
+    const c = canvas.getContext("2d")!;
+    c.fillStyle = "#fff";
+    c.fillRect(0, 0, 700, 560);
+    c.fillStyle = "#222";
+    c.font = "26px monospace";
+    ["CORNER MARKET", `12/24/${year}`, "", "Milk              1.55", "Coffee beans      8.75", "Subtotal         10.30", "Tax               0.82", "TOTAL           $11.12"]
+      .forEach((line, i) => c.fillText(line, 50, 70 + i * 52));
+    return canvas.toDataURL("image/png").split(",")[1]!;
+  });
+  await page.locator(".page-head input[type=file]").setInputFiles({ name: "receipt.png", mimeType: "image/png", buffer: Buffer.from(photo, "base64") });
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("status")).toContainText("Found a total of $11.12", { timeout: 30_000 });
+  await expect(dialog.getByLabel("What was it for?")).toHaveValue("CORNER MARKET");
+  await expect(dialog.getByLabel("Date")).toHaveValue(/-12-24$/);
+});
+
+test("an overdue fortnightly chore survives an edit that's undone", async ({ page, context }) => {
+  await fillHouse(context.request);
+  const { today } = await (await context.request.get("/api/house")).json();
+  const weekday = (new Date(today).getUTCDay() + 6) % 7;
+  const lastWeek = new Date(Date.parse(today) - 7 * 86_400_000).toISOString().slice(0, 10);
+  await context.request.post("/api/chores", { data: { name: "Oven", schedule: { kind: "week", every: 2, days: [weekday] }, turnBy: "time", rotation: [1, 2], startOn: lastWeek } });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit Oven" }).click();
+  const dialog = page.getByRole("dialog");
+  const days = dialog.getByRole("group", { name: "Days" }).getByRole("button");
+  await days.nth((weekday + 1) % 7).click();
+  await days.nth(weekday).click();
+  await dialog.getByLabel("Chore", { exact: true }).fill("Oven clean");
+  await dialog.getByRole("button", { name: "Save chore" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("row", { name: /Oven clean/ }).getByRole("button", { name: /, late$/ })).toBeVisible();
+});
+
+test("part of a debt can be paid", async ({ page, context }) => {
+  await fillHouse(context.request);
+  await page.goto("/money");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("You owe $21.81");
+  await page.getByRole("button", { name: "Record another payment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Who did they pay?").selectOption("Noah");
+  await dialog.getByLabel("Amount (USD)").fill("10");
+  await dialog.getByRole("button", { name: "Record payment" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("You owe $11.81");
+});
+
+test("a payment form left open still notices the same payment made elsewhere", async ({ page, context }) => {
+  await fillHouse(context.request);
+  await page.goto("/money");
+  await page.getByRole("button", { name: "Record another payment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Amount (USD)").fill("10");
+  const { ledger } = await (await context.request.get("/api/house")).json();
+  await context.request.post("/api/payments", { data: { from: 1, to: 3, amount: 1000, after: ledger } });
+  const refreshed = page.waitForResponse("**/api/house");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await refreshed;
+  await expect(page.getByRole("heading", { level: 1, includeHidden: true })).toHaveText("You owe $11.81");
+  await dialog.getByRole("button", { name: "Record payment" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Someone just recorded that same payment");
+});
+
+test("a payment from someone who owes you is suggested the right way round", async ({ page, context }) => {
+  await fillHouse(context.request);
+  const { today } = await (await context.request.get("/api/house")).json();
+  await context.request.post("/api/expenses", { data: { description: "Sofa", amount: 90_000, payerId: 1, date: today, split: { equally: [1, 2, 3] } } });
+  await page.goto("/money");
+  await page.getByRole("button", { name: "Record another payment" }).click();
+  await expect(page.getByLabel("Who paid?").locator("option:checked")).toHaveText(/Allen|Noah/);
+  await expect(page.getByLabel("Who did they pay?").locator("option:checked")).toHaveText("Dain (you)");
+});

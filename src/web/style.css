@@ -1,0 +1,256 @@
+/* Zilla Slab with its hinting removed: on Windows it drew 0 a pixel or more taller than the other digits. */
+@font-face { font-family: "Zilla Slab"; font-weight: 400; font-display: swap; src: url(./fonts/zilla-slab-latin-ext-400.woff2) format("woff2"); unicode-range: U+20, U+A0, U+100-130, U+132-137, U+139-151, U+154-17E, U+18F, U+192, U+1C4-1CC, U+1D3-1D4, U+1E2-1E3, U+1F1-1F3, U+1FC-1FF, U+218-21B, U+232-233, U+237, U+259, U+2C7, U+2DD, U+323, U+1E46-1E47, U+1E62-1E63, U+1E80-1E85, U+1EF2-1EF3, U+2020, U+20A1-20AB, U+20AD-20AE, U+20B1, U+20B4, U+20B9-20BA, U+20BD, U+2113; }
+@font-face { font-family: "Zilla Slab"; font-weight: 600; font-display: swap; src: url(./fonts/zilla-slab-latin-ext-600.woff2) format("woff2"); unicode-range: U+20, U+A0, U+100-130, U+132-137, U+139-151, U+154-17E, U+18F, U+192, U+1C4-1CC, U+1D3-1D4, U+1E2-1E3, U+1F1-1F3, U+1FC-1FF, U+218-21B, U+232-233, U+237, U+259, U+2C7, U+2DD, U+323, U+1E46-1E47, U+1E62-1E63, U+1E80-1E85, U+1EF2-1EF3, U+2020, U+20A1-20AB, U+20AD-20AE, U+20B1, U+20B4, U+20B9-20BA, U+20BD, U+2113; }
+@font-face { font-family: "Zilla Slab"; font-weight: 400; font-display: swap; src: url(./fonts/zilla-slab-latin-400.woff2) format("woff2"); unicode-range: U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+323, U+2009, U+200B, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212; }
+@font-face { font-family: "Zilla Slab"; font-weight: 600; font-display: swap; src: url(./fonts/zilla-slab-latin-600.woff2) format("woff2"); unicode-range: U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+323, U+2009, U+200B, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212; }
+/* Indigo-dyed linen. Thread colours (--t) only ever stand for a housemate. */
+:root {
+  color-scheme: dark;
+  --cloth: #171f42;
+  --fold: #202a55;
+  --seam: #3b477c;
+  --linen: #eef0f8;
+  --faded: #b1bade;
+  --t: var(--faded);
+  accent-color: var(--linen);
+}
+
+* { box-sizing: border-box; }
+html { background: var(--cloth); }
+body { margin: 0; color: var(--linen); /* Not the font shorthand: it resets font-variant-numeric, and minifying puts it last. */ font-family: "Zilla Slab", Rockwell, "Roboto Slab", serif; font-size: 1.125rem; line-height: 1.5; font-variant-numeric: lining-nums tabular-nums; }
+h1, h2, h3, p, ul, ol { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+h1 { font-size: clamp(1.9rem, 4.6vw, 2.9rem); line-height: 1.1; font-weight: 600; letter-spacing: -.015em; text-wrap: balance; max-width: 22ch; overflow-wrap: anywhere; }
+h2 { font-size: 1.4rem; line-height: 1.25; font-weight: 600; }
+h3 { font-size: 1.125rem; font-weight: 400; color: var(--faded); margin-top: 20px; }
+p { max-width: 62ch; }
+small { font-size: 1rem; line-height: 1.4; color: var(--faded); }
+a { color: inherit; text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--linen); outline-offset: 3px; }
+
+button, .button { font: inherit; font-weight: 600; line-height: 1.25; cursor: pointer; min-height: 44px; padding: 8px 18px; border: 2px solid var(--linen); border-radius: 3px; background: var(--linen); color: var(--cloth); }
+button:hover, .button:hover { background: #fff; }
+.quiet { background: none; color: var(--linen); border-color: var(--seam); }
+.quiet:hover { border-color: var(--linen); }
+button.danger { background: none; color: var(--linen); }
+button:disabled, .disabled { opacity: .45; cursor: default; }
+.button { display: inline-flex; align-items: center; text-decoration: none; position: relative; }
+.button input[type="file"] { position: absolute; inset: 0; min-height: 0; opacity: 0; cursor: pointer; }
+.button:focus-within { outline: 3px solid var(--linen); outline-offset: 3px; }
+.button input::file-selector-button { cursor: pointer; }
+input, select { font: inherit; color: var(--linen); background: var(--cloth); border: 2px solid var(--seam); border-radius: 3px; min-height: 46px; padding: 8px 12px; width: 100%; min-width: 0; }
+input::placeholder { color: var(--faded); opacity: .75; }
+input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; flex: none; margin: 0; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+legend { padding: 0; margin-bottom: 6px; }
+form { display: grid; gap: 18px; justify-items: start; }
+form > * { width: 100%; }
+form > button { width: auto; }
+.field { display: grid; gap: 5px; align-content: start; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 18px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.error { border-left: 5px solid var(--linen); padding: 4px 0 4px 14px; font-weight: 600; }
+
+/* One thread per housemate along the top edge of every page. */
+.selvedge { display: flex; height: 7px; }
+.selvedge i { flex: 1; background: var(--t); }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 24px; max-width: 1120px; margin: 0 auto; padding: 18px 32px; }
+.house-name { font-weight: 600; font-size: 1.25rem; text-decoration: none; overflow-wrap: anywhere; }
+nav { display: flex; gap: 6px; }
+nav a { padding: 8px 14px; text-decoration: none; color: var(--faded); border-bottom: 3px solid transparent; }
+nav a:hover { color: var(--linen); }
+nav a[aria-current] { color: var(--linen); border-color: var(--linen); }
+.offline { max-width: none; background: var(--fold); padding: 10px 32px; }
+main { max-width: 1120px; margin: 0 auto; padding: 36px 32px 72px; }
+.page-head { display: grid; gap: 18px; margin-bottom: 40px; }
+
+/* The cloth: solid now, twill later, washed out once done. */
+.cloth { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 5px; margin: 0 -5px; width: calc(100% + 10px); }
+.cloth thead th { text-align: left; font-weight: 400; color: var(--faded); padding: 0 0 6px; }
+.cloth tbody th { text-align: left; font-weight: 400; padding-right: 12px; }
+.cloth tbody th small { display: block; }
+.cloth tbody th button { background: none; border: 0; min-height: 0; padding: 0; color: var(--linen); font-size: 1.25rem; text-align: left; overflow-wrap: anywhere; }
+.cloth tbody th button:hover, .button:hover { text-decoration: underline; text-underline-offset: .2em; }
+.cloth td { padding: 0; height: 84px; background: var(--fold); }
+.turns { display: flex; gap: 2px; height: 84px; }
+.cell { position: relative; display: flex; align-items: flex-end; flex: 1; min-width: 0; height: 84px; padding: 9px; border: 0; border-radius: 0; text-align: left; }
+.cell, .cell:hover { background: var(--t); }
+.cell span { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0 7px; max-width: 100%; background: var(--cloth); color: var(--linen); padding: 3px 9px; overflow-wrap: anywhere; }
+.cell em { font-style: normal; font-weight: 400; }
+.cell.later, .cell.later:hover { background: repeating-linear-gradient(45deg, var(--t) 0 3px, var(--cloth) 3px 8px); }
+.cell.done, .cell.done:hover { background: color-mix(in srgb, var(--t) 24%, var(--cloth)); }
+.cell.done span { background: none; padding: 3px 0; }
+.cell.missed, .cell.missed:hover { background: var(--fold); }
+.cell.missed span { background: none; color: var(--faded); padding: 3px 0; }
+.cell.late { box-shadow: inset 0 0 0 4px var(--linen); }
+.cell .when { position: absolute; top: 7px; right: 7px; padding: 0 7px; line-height: 1.35; font-weight: 400; }
+.cell.done .when, .cell.missed .when { padding: 0 2px; color: var(--faded); }
+.pair .who :is(.avatar, em) { display: none; }
+.many .cell { padding: 0; flex-direction: column; justify-content: space-between; align-items: stretch; }
+.many .cell .when { position: static; font-size: 1rem; white-space: nowrap; padding: 1px 0; text-align: center; justify-content: center; }
+.many .cell .avatar { width: 100%; height: auto; aspect-ratio: 1; max-height: 38px; border: 0; }
+.many .cell .avatar:has(img) { padding: 0; }
+.many .cell.done .avatar, .many .cell.missed .avatar { opacity: .6; }
+.many .cell .check { align-self: center; color: var(--linen); }
+.many .cell:is(.done, .missed) .when { padding: 1px 0; }
+.many .cell.late .when { background: var(--linen); color: var(--cloth); }
+.cell:hover .who, .your-turns .cell:hover span { text-decoration: underline; text-underline-offset: .2em; }
+.check { width: 16px; height: 16px; flex: none; }
+.week-picker { display: none; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.your-turns { margin-bottom: 56px; }
+.your-turns .cell { flex: none; width: 96px; height: 60px; padding: 7px; }
+.your-turns .cell span { padding: 1px 7px; white-space: nowrap; }
+.your-turns .row { padding: 8px 0; }
+.name { min-height: 0; padding: 0; border: 0; background: none; color: var(--linen); font-size: 1.25rem; text-align: left; overflow-wrap: anywhere; }
+.name:hover { background: none; text-decoration: underline; text-underline-offset: .2em; }
+.also { margin-top: 32px; display: grid; gap: 6px; }
+
+.columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 48px 72px; align-items: start; }
+.columns.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.columns > div, .columns > section { display: grid; gap: 14px; }
+.columns > div { gap: 44px; }
+.columns > div > section { display: grid; gap: 14px; }
+.columns form { margin-top: 28px; }
+.columns > section:last-child > form { margin-top: 0; }
+.columns section > button { justify-self: start; }
+.row { display: flex; align-items: center; gap: 8px 16px; width: 100%; padding: 12px 0; border-bottom: 2px solid var(--fold); }
+button.row, button.row:hover { font-weight: 400; text-align: left; color: var(--linen); background: none; border-width: 0 0 2px; border-color: var(--fold); border-radius: 0; }
+button.row:hover { border-color: var(--faded); }
+.row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.row > span small { display: block; }
+.row time { width: 4.2em; flex: none; color: var(--faded); align-self: flex-start; }
+.row b { text-align: right; }
+.row.settle { flex-wrap: wrap; }
+.row.settle .actions > * { padding-inline: 12px; }
+.row.settle > :is(.actions, small) { flex-basis: 100%; }
+.row.member { flex-wrap: wrap; }
+.row.member > span { flex-basis: 8em; display: flex; align-items: center; gap: 14px; }
+.person { display: inline-flex; align-items: center; gap: 10px; }
+.avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border: 3px solid var(--t); background: var(--cloth); font-weight: 600; overflow: hidden; }
+.avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cell .who .avatar { width: 24px; height: 24px; padding: 0; border: 0; margin-left: -4px; }
+.models { display: grid; gap: 8px; }
+.models legend { margin-bottom: 0; }
+.model-list { max-height: 296px; overflow-y: auto; border: 2px solid var(--seam); border-radius: 3px; }
+.model-list label { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 14px; cursor: pointer; overflow-wrap: anywhere; }
+.model-list label:has(:checked) { background: var(--fold); }
+.model-list label small { display: block; }
+.model-list input { width: 20px; height: 20px; min-height: 0; flex: none; margin: 0; }
+.model-list p { padding: 12px 14px; }
+.your-photo { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; align-items: center; }
+.your-photo .avatar { width: 84px; height: 84px; border-width: 5px; font-size: 2rem; grid-row: span 2; }
+.your-photo .error { grid-column: 1 / -1; }
+.thread { width: 8px; height: 1.3em; background: var(--t); flex: none; }
+.link { display: grid; gap: 10px; max-width: 620px; }
+.copy { width: 100%; }
+.copy input { flex: 1 1 200px; width: auto; }
+
+/* A bolt of cloth that gets shorter as the item is used up. */
+.supplies li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) 11em auto; gap: 8px 24px; align-items: center; padding: 16px 0; border-bottom: 2px solid var(--fold); }
+.supplies .actions { justify-content: flex-end; min-width: 246px; }
+.bolt { height: 24px; background: var(--fold); }
+.bolt i { display: block; height: 100%; background: repeating-linear-gradient(45deg, var(--faded) 0 3px, var(--fold) 3px 8px); }
+
+dialog { width: min(540px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 2px solid var(--seam); border-radius: 3px; background: var(--fold); color: var(--linen); }
+dialog::backdrop { background: rgb(8 11 28 / .72); }
+.dialog-body { padding: 24px; display: grid; gap: 22px; justify-items: start; }
+.dialog-body > :is(header, form, .confirm) { width: 100%; }
+.dialog-body header { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+.dialog-body h2 { font-size: 1.6rem; overflow-wrap: anywhere; }
+.confirm { display: grid; gap: 12px; }
+.turn .person { vertical-align: bottom; }
+.handover { border-top: 2px solid var(--seam); padding-top: 20px; }
+.check-row { display: flex; align-items: flex-start; gap: 12px; }
+.check-row input { margin-top: 4px; }
+.checks label { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.shares { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.receipt { display: grid; gap: 12px; }
+.receipt img { max-height: 220px; max-width: 100%; justify-self: start; }
+
+.repeat { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.repeat input { width: 5em; }
+.repeat select { width: auto; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.days button { padding: 6px 0; background: none; color: var(--linen); border-color: var(--seam); }
+.days button:hover { border-color: var(--linen); }
+.days button[aria-pressed="true"] { background: var(--linen); color: var(--cloth); border-color: var(--linen); }
+.upcoming { background: var(--cloth); padding: 14px 16px; display: grid; gap: 6px; }
+.upcoming ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 2px 20px; }
+.upcoming li span { display: inline-block; min-width: 6.6em; color: var(--faded); }
+
+/* Row heights here match ROW in Rotation.tsx: 52px plus a 4px gap. */
+.rotation { display: grid; gap: 10px; }
+.rotation legend { margin-bottom: 0; }
+.rotation li { position: relative; height: 52px; margin-bottom: 4px; overflow: hidden; }
+.rotation .sorting li:not(.lifted) { transition: transform .18s ease-out; }
+.rotation .slide { position: relative; height: 100%; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--cloth); cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; transition: transform .18s ease-out; }
+.rotation .slide:focus-visible { outline-offset: -3px; }
+.rotation .lifted { z-index: 1; box-shadow: 0 0 0 2px var(--linen); }
+.rotation .lifted .slide { cursor: grabbing; }
+.rotation .held .slide { transition: none; }
+.rotation .grip { width: 44px; height: 44px; padding: 12px; margin: 0 -12px 0 auto; color: var(--faded); touch-action: none; }
+.rotation .delete { position: absolute; inset: 0 auto 0 0; width: 96px; padding: 0; border: 0; border-radius: 0; }
+.spoken { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.spoken:empty { display: none; }
+.pay { display: grid; gap: 14px; }
+.pay legend { font-weight: 600; margin-bottom: 0; }
+.colors { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.colors > :is(p, small) { flex-basis: 100%; }
+.colors label { position: relative; }
+.colors input[type="radio"] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.swatch { display: block; width: 44px; height: 44px; background: var(--t); }
+.colors input:checked + .swatch { outline: 3px solid var(--linen); outline-offset: 3px; }
+.colors input:focus-visible + .swatch { outline: 3px dashed var(--linen); outline-offset: 3px; }
+
+.colors .gone .swatch { opacity: .3; }
+.colors .gone input { cursor: default; }
+.colors .gone::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 3px), var(--cloth) calc(50% - 3px) calc(50% - 1px), var(--linen) calc(50% - 1px) calc(50% + 1px), var(--cloth) calc(50% + 1px) calc(50% + 3px), transparent calc(50% + 3px)); }
+.colors .mix { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding-right: 12px; cursor: pointer; }
+.mix input { width: 44px; height: 44px; min-height: 0; padding: 0; border: 2px solid var(--seam); background: none; cursor: pointer; }
+.mix.chosen input { outline: 3px solid var(--linen); outline-offset: 3px; }
+
+/* Signing in: a towel hangs beside the form. */
+.entry { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
+.entry main { margin: 0; align-self: center; width: 100%; max-width: 560px; padding: 48px 32px 48px 64px; display: grid; gap: 22px; }
+.towel {
+  background:
+    linear-gradient(var(--t) 0 0) 0 12% / 100% 34px no-repeat,
+    linear-gradient(var(--t) 0 0) 0 calc(12% + 46px) / 100% 8px no-repeat,
+    linear-gradient(var(--t) 0 0) 0 88% / 100% 34px no-repeat,
+    linear-gradient(var(--t) 0 0) 0 calc(88% - 46px) / 100% 8px no-repeat,
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--t) 55%, transparent) 0 44px, transparent 44px 88px),
+    repeating-linear-gradient(0deg, color-mix(in srgb, var(--t) 55%, transparent) 0 44px, transparent 44px 88px),
+    var(--fold);
+}
+.alone { display: grid; gap: 20px; justify-items: start; }
+
+@media (prefers-reduced-motion: reduce) { .rotation .sorting li:not(.lifted), .rotation .slide { transition: none; } }
+/* The tick, outline or fading still says it where the word would not fit. */
+@media (min-width: 861px) and (max-width: 960px) { .cell .who em { display: none; } }
+@media (max-width: 860px) {
+  .week-picker { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .cloth thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .cloth tbody td { display: none; }
+  .cloth[data-column="0"] td:nth-of-type(1), .cloth[data-column="1"] td:nth-of-type(2),
+  .cloth[data-column="2"] td:nth-of-type(3), .cloth[data-column="3"] td:nth-of-type(4) { display: table-cell; }
+  .cloth tbody th { width: 44%; }
+  .columns, .columns.even { grid-template-columns: minmax(0, 1fr); }
+  .columns > div { order: -1; }
+  .supplies li { grid-template-columns: minmax(0, 1fr) auto; }
+  .supplies .bolt, .supplies .actions { grid-column: 1 / -1; }
+  .supplies .actions { justify-content: flex-start; }
+}
+@media (max-width: 700px) {
+  main { padding: 24px 18px calc(110px + env(safe-area-inset-bottom)); }
+  .top { padding: 14px 18px; }
+  nav { position: fixed; z-index: 1; inset: auto 0 0; gap: 0; background: var(--fold); padding-bottom: env(safe-area-inset-bottom); }
+  nav a { flex: 1; text-align: center; padding: 14px 2px; border-bottom: 0; border-top: 3px solid transparent; }
+  .row.member > span { flex-basis: 100%; }
+  .your-turns .cell { width: 78px; }
+  .your-turns .row { gap: 12px; }
+  .your-turns .row > button { padding-inline: 12px; }
+  .entry { grid-template-columns: minmax(0, 1fr); grid-template-rows: 132px 1fr; }
+  .entry main { padding: 28px 18px 48px; align-self: start; }
+  .towel { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--t) 55%, transparent) 0 22px, transparent 22px 44px), repeating-linear-gradient(0deg, color-mix(in srgb, var(--t) 55%, transparent) 0 22px, transparent 22px 44px), var(--fold); }
+}

@@ -1,0 +1,290 @@
+import { useEffect, useRef, useState } from "react";
+import { splitEqually } from "../shared/money.ts";
+import { payOptions } from "../shared/pay.ts";
+import { readReceiptText, type ReceiptFacts } from "../shared/receipt.ts";
+import type { Bill, Expense } from "../shared/types.ts";
+import { call, useHouse, useTask } from "./api.ts";
+import { dayMonth, memberOf, money, moneyInput, monthYear, nameOf, parseMoney } from "./format.ts";
+import { openImage, shrink, toJpeg } from "./photo.ts";
+import { readText } from "./scan.ts";
+import { CopyField, Dialog, ErrorNote, everyone, Field, MemberChecks, MemberSelect, MoneyField, PhotoButton, readMoney, Remove } from "./ui.tsx";
+
+const PAGE = 50;
+
+export function MoneyPage() {
+  const { house, act } = useHouse();
+  const [expense, setExpense] = useState<Expense | "new" | null>(null);
+  const [photo, setPhoto] = useState<File | undefined>();
+  const [zelle, setZelle] = useState<{ amount: number; to: string; name: string } | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [bill, setBill] = useState<Bill | "new" | null>(null);
+  const [shown, setShown] = useState(PAGE);
+  const { busy, error, run } = useTask();
+  const cash = (n: number) => money(n, house.currency);
+  const balance = house.balances.find((b) => b.memberId === house.me.id)!.amount;
+  const months = Map.groupBy(house.expenses.slice(0, shown), (e) => monthYear(e.date));
+
+  return (
+    <>
+      <div className="page-head">
+        <h1>{balance > 0 ? `You're owed ${cash(balance)}` : balance < 0 ? `You owe ${cash(-balance)}` : house.transfers.length ? "You're settled up" : "Everyone is settled up"}</h1>
+        <div className="actions">
+          <button onClick={() => setExpense("new")}>Add expense</button>
+          <PhotoButton label="Scan receipt" onPick={(file) => { setPhoto(file); setExpense("new"); }} />
+          <button className="quiet" onClick={() => setBill("new")}>Add monthly bill</button>
+        </div>
+      </div>
+      <div className="columns">
+        <section>
+          <h2>Spending</h2>
+          {!house.expenses.length && <p>Nothing yet. Add the first thing someone paid for on everyone's behalf.</p>}
+          {[...months].map(([month, expenses]) => (
+            <div key={month}>
+              <h3>{month}</h3>
+              <ul className="rows">
+                {expenses.map((e) => {
+                  const mine = e.shares.find((s) => s.memberId === house.me.id)?.amount ?? 0;
+                  return (
+                    <li key={e.id}>
+                      <button className="row" onClick={() => setExpense(e)}>
+                        <time dateTime={e.date}>{dayMonth(e.date)}</time>
+                        <span>
+                          {e.isPayment ? `${nameOf(house, e.payerId)} paid ${e.shares[0]!.memberId === house.me.id ? "you" : memberOf(house, e.shares[0]!.memberId).name} back` : e.description}
+                          {!e.isPayment && <small>{nameOf(house, e.payerId)} paid. {mine ? `Your share is ${cash(mine)}.` : "You're not in this one."}{e.hasReceipt && " Receipt attached."}</small>}
+                        </span>
+                        <b>{cash(e.amount)}</b>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+          {house.expenses.length > shown && <button className="quiet" onClick={() => setShown(shown + PAGE)}>Show older spending</button>}
+        </section>
+        <div>
+          {house.transfers.length > 0 && (
+            <section>
+              <h2>To settle up</h2>
+              <ul className="rows">
+                {house.transfers.map((t) => {
+                  const payee = memberOf(house, t.to);
+                  const options = t.from === house.me.id ? payOptions(payee, t.amount, house.currency, "Settling up on Hearth") : [];
+                  return (
+                    <li key={`${t.from}-${t.to}`} className="row settle">
+                      <span>{nameOf(house, t.from)} {t.from === house.me.id ? "pay" : "pays"} {t.to === house.me.id ? "you" : payee.name} <b>{cash(t.amount)}</b></span>
+                      <button className="quiet" disabled={busy} onClick={() => run(() => act("POST", "/payments", { ...t, after: house.ledger }))}>Mark as paid</button>
+                      {options.length > 0 && (
+                        <div className="actions">
+                          {options.map((o) => {
+                            const label = `${o.service} ${cash(t.amount)}`;
+                            return o.url
+                              ? <a key={o.service} className="button" aria-label={`Pay ${payee.name} with ${label}`} href={o.url} target="_blank" rel="noopener noreferrer">{label}</a>
+                              : <button key={o.service} aria-label={`Pay ${payee.name} with ${label}`} onClick={() => setZelle({ amount: t.amount, to: o.to, name: payee.name })}>{label}</button>;
+                          })}
+                        </div>
+                      )}
+                      {t.from === house.me.id && !(payee.paypal || payee.venmo || payee.zelle) && <small>{payee.name} hasn't added PayPal, Venmo or Zelle yet.</small>}
+                    </li>
+                  );
+                })}
+              </ul>
+              <ErrorNote>{error}</ErrorNote>
+              <button className="quiet" onClick={() => setPaying(true)}>Record another payment</button>
+            </section>
+          )}
+          <section>
+            <h2>Monthly bills</h2>
+            {!house.bills.length && <p>Rent, broadband, energy: add each once and Hearth splits it every month.</p>}
+            <ul className="rows">
+              {house.bills.map((b) => (
+                <li key={b.id}>
+                  <button className="row" onClick={() => setBill(b)}>
+                    <span>{b.description}<small>{nameOf(house, b.payerId)} {b.payerId === house.me.id ? "pay" : "pays"}, next on {dayMonth(b.nextOn)}</small></span>
+                    <b>{cash(b.amount)}</b>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      </div>
+      {expense && (expense !== "new" && expense.isPayment
+        ? <PaymentDialog payment={expense} onClose={() => setExpense(null)} />
+        : <ExpenseDialog expense={expense === "new" ? null : expense} photo={photo} onClose={() => { setExpense(null); setPhoto(undefined); }} />)}
+      {paying && <RecordPayment onClose={() => setPaying(false)} />}
+      {zelle && (
+        <Dialog title={`Pay ${zelle.name} with Zelle`} onClose={() => setZelle(null)}>
+          <p>Zelle only works inside your bank's app, so it can't be opened from here. Send this amount to this person there:</p>
+          <CopyField label="Amount" value={moneyInput(zelle.amount, "USD")} />
+          <CopyField label="Zelle email or phone" value={zelle.to} />
+        </Dialog>
+      )}
+      {bill && <BillDialog bill={bill === "new" ? null : bill} onClose={() => setBill(null)} />}
+    </>
+  );
+}
+
+/** For part payments, and for money already sent when the suggested payments have since changed. */
+function RecordPayment({ onClose }: { onClose: () => void }) {
+  const { house, act } = useHouse();
+  // What was on screen when this opened. The page refreshes underneath, which must not hide a duplicate.
+  const [after] = useState(house.ledger);
+  const owing = house.balances.filter((b) => b.amount).map((b) => b.memberId);
+  // Both people come from the same suggestion, so that the money goes the right way.
+  const [suggested] = useState(() => {
+    const mine = house.transfers.find((t) => t.from === house.me.id) ?? house.transfers.find((t) => t.to === house.me.id) ?? house.transfers[0];
+    return mine ?? { from: house.me.id, to: house.members.find((m) => m.active && m.id !== house.me.id)!.id };
+  });
+  const [from, setFrom] = useState(suggested.from);
+  const [to, setTo] = useState(suggested.to);
+  const [amount, setAmount] = useState("");
+  const { busy, error, onSubmit } = useTask();
+  return (
+    <Dialog title="Record payment" onClose={onClose}>
+      <form onSubmit={onSubmit(async () => { await act("POST", "/payments", { from, to, amount: readMoney(amount, house.currency), after }); onClose(); })}>
+        <MemberSelect label="Who paid?" value={from} onChange={setFrom} include={owing} />
+        <MemberSelect label="Who did they pay?" value={to} onChange={setTo} include={owing} />
+        <MoneyField label="Amount" value={amount} onChange={setAmount} />
+        <ErrorNote>{error}</ErrorNote>
+        <button disabled={busy}>Record payment</button>
+      </form>
+    </Dialog>
+  );
+}
+
+function PaymentDialog({ payment, onClose }: { payment: Expense; onClose: () => void }) {
+  const { house } = useHouse();
+  return (
+    <Dialog title="Payment" onClose={onClose}>
+      <p>{memberOf(house, payment.payerId).name} paid {memberOf(house, payment.shares[0]!.memberId).name} {money(payment.amount, house.currency)} on {dayMonth(payment.date)}.</p>
+      <Remove label="Delete payment" confirm="Delete this payment? The debt it settled comes back." path={`/expenses/${payment.id}`} onDone={onClose} />
+    </Dialog>
+  );
+}
+
+function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; photo?: File; onClose: () => void }) {
+  const { house, act } = useHouse();
+  const sharers = expense?.shares.map((s) => s.memberId) ?? everyone(house);
+  const isEqual = !expense || splitEqually(expense.amount, sharers, expense.payerId)
+    .every((s) => expense.shares.find((x) => x.memberId === s.memberId)?.amount === s.amount);
+  const [description, setDescription] = useState(expense?.description ?? "");
+  const { currency } = house;
+  const [amount, setAmount] = useState(expense ? moneyInput(expense.amount, currency) : "");
+  const [date, setDate] = useState(expense?.date ?? house.today);
+  const [payerId, setPayerId] = useState(expense?.payerId ?? house.me.id);
+  const [exact, setExact] = useState(!isEqual);
+  const [equally, setEqually] = useState(sharers);
+  const [exactly, setExactly] = useState<Record<number, string>>(
+    () => Object.fromEntries(expense?.shares.map((s) => [s.memberId, moneyInput(s.amount, currency)]) ?? []),
+  );
+  /** Base64 for a new photo, null once removed, undefined while unchanged. */
+  const [receipt, setReceipt] = useState<string | null | undefined>();
+  const [found, setFound] = useState("");
+  const { busy, error, onSubmit } = useTask();
+  const scan = useTask();
+  const started = useRef(false);
+
+  const scanPhoto = (file: File) => scan.run(async () => {
+    setFound("");
+    const image = await openImage(file);
+    const jpeg = toJpeg(shrink(image, 1600), 0.75);
+    setReceipt(jpeg);
+    let problem = "";
+    const byModel = house.vision && await call<ReceiptFacts>("POST", "/receipts/read", { image: jpeg }).catch((e: Error) => { problem = `${e.message} The built-in reader was used instead. `; });
+    const facts = byModel || readReceiptText(await readText(image, currency === "KRW"), currency, house.today);
+    if (facts.shop) setDescription((d) => d || facts.shop!);
+    if (facts.date) setDate(facts.date);
+    if (facts.amount) setAmount(moneyInput(facts.amount, currency));
+    setFound(problem + (facts.amount ? `Found a total of ${money(facts.amount, currency)}. Check it against the receipt before saving.` : "Couldn't make out the total. The photo is attached, so just type the amount in."));
+  });
+  useEffect(() => {
+    if (!photo || started.current) return;
+    started.current = true;
+    void scanPhoto(photo);
+  });
+
+  const involved = expense ? [expense.payerId, ...sharers] : [];
+  const people = house.members.filter((m) => m.active || involved.includes(m.id));
+  const left = parseMoney(amount, currency) - people.reduce((t, m) => t + (exactly[m.id]?.trim() ? parseMoney(exactly[m.id]!, currency) : 0), 0);
+  const image = receipt ? `data:image/jpeg;base64,${receipt}` : receipt === undefined && expense?.hasReceipt ? `/api/expenses/${expense.id}/receipt` : null;
+
+  return (
+    <Dialog title={expense ? "Edit expense" : "Add expense"} onClose={onClose}>
+      <form onSubmit={onSubmit(async () => {
+        const split = exact
+          ? { exactly: people.filter((m) => exactly[m.id]?.trim()).map((m) => ({ memberId: m.id, amount: readMoney(exactly[m.id]!, currency) })) }
+          : { equally };
+        if (exact && !split.exactly!.length) throw new Error("Enter at least one person's share.");
+        await act(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { description, amount: readMoney(amount, currency), date, payerId, split, receipt });
+        onClose();
+      })}>
+        <div className="receipt">
+          {image && <img src={image} alt="Receipt" />}
+          <div className="actions">
+            <PhotoButton label={scan.busy ? "Reading receipt…" : image ? "Scan another" : "Scan receipt"} disabled={scan.busy} onPick={(file) => void scanPhoto(file)} />
+            {image && !scan.busy && <button type="button" className="quiet" onClick={() => { setReceipt(null); setFound(""); }}>Remove photo</button>}
+            {expense?.hasReceipt && receipt === undefined && <a href={image!} target="_blank" rel="noreferrer">Open full size</a>}
+          </div>
+          {found && <p role="status">{found}</p>}
+          <ErrorNote>{scan.error}</ErrorNote>
+        </div>
+        <Field label="What was it for?"><input required maxLength={80} placeholder="Weekly shop" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+        <div className="pair">
+          <MoneyField label="Amount" value={amount} onChange={setAmount} />
+          <Field label="Date"><input type="date" required value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+        </div>
+        <MemberSelect label="Who paid?" value={payerId} onChange={setPayerId} include={involved} />
+        <Field label="How is it split?">
+          <select value={exact ? "exact" : "equal"} onChange={(e) => setExact(e.target.value === "exact")}>
+            <option value="equal">Equally</option>
+            <option value="exact">By exact amounts</option>
+          </select>
+        </Field>
+        {!exact ? <MemberChecks legend="Between" value={equally} onChange={setEqually} include={involved} /> : (
+          <>
+            <div className="shares">
+              {people.map((m) => <MoneyField key={m.id} label={m.name} required={false} value={exactly[m.id] ?? ""} onChange={(v) => setExactly({ ...exactly, [m.id]: v })} />)}
+            </div>
+            {!Number.isNaN(left) && left !== 0 && <p role="status">{left > 0 ? `${money(left, currency)} still to share out.` : `The shares are ${money(-left, currency)} over the total.`}</p>}
+          </>
+        )}
+        <ErrorNote>{error}</ErrorNote>
+        <button disabled={busy || scan.busy}>{expense ? "Save expense" : "Add expense"}</button>
+      </form>
+      {expense && <Remove label="Delete expense" confirm={`Delete ${expense.description}? Everyone's balance changes to match.`} path={`/expenses/${expense.id}`} onDone={onClose} />}
+    </Dialog>
+  );
+}
+
+function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void }) {
+  const { house, act } = useHouse();
+  const [description, setDescription] = useState(bill?.description ?? "");
+  const [amount, setAmount] = useState(bill ? moneyInput(bill.amount, house.currency) : "");
+  const [day, setDay] = useState(bill?.day ?? 1);
+  const [payerId, setPayerId] = useState(bill?.payerId ?? house.me.id);
+  const [memberIds, setMemberIds] = useState(bill?.memberIds ?? everyone(house));
+  const { busy, error, onSubmit } = useTask();
+  return (
+    <Dialog title={bill ? "Edit monthly bill" : "Add monthly bill"} onClose={onClose}>
+      <form onSubmit={onSubmit(async () => {
+        await act(bill ? "PUT" : "POST", bill ? `/bills/${bill.id}` : "/bills", { description, amount: readMoney(amount, house.currency), day, payerId, memberIds });
+        onClose();
+      })}>
+        <Field label="Bill"><input required maxLength={80} placeholder="Broadband" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+        <div className="pair">
+          <MoneyField label="Amount" value={amount} onChange={setAmount} />
+          <Field label="Day of the month">
+            <select value={day} onChange={(e) => setDay(Number(e.target.value))}>{Array.from({ length: 31 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select>
+          </Field>
+        </div>
+        {day > 28 && <p>In shorter months it's added on the last day.</p>}
+        <MemberSelect label="Who pays it?" value={payerId} onChange={setPayerId} />
+        <MemberChecks legend="Split equally between" value={memberIds} onChange={setMemberIds} />
+        <ErrorNote>{error}</ErrorNote>
+        <button disabled={busy}>{bill ? "Save bill" : "Add bill"}</button>
+      </form>
+      {bill && <Remove label="Delete bill" confirm={`Stop adding ${bill.description} each month? Past ones stay in Spending.`} path={`/bills/${bill.id}`} onDone={onClose} />}
+    </Dialog>
+  );
+}
