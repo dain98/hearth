@@ -120,6 +120,7 @@ button.row, button.row:hover { font-weight: 400; text-align: left; color: var(--
 button.row:hover { border-color: var(--faded); }
 .row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .row > span small { display: block; }
+.row > span .note { white-space: pre-wrap; color: var(--linen); }
 .row time { width: 4.2em; flex: none; color: var(--faded); align-self: flex-start; }
 .row b { text-align: right; }
 .row.settle { flex-wrap: wrap; }

@@ -240,6 +240,25 @@ test("bills catch up on missed months once each, and moving the day never double
   assert.equal((await dates()).length, 3);
 });
 
+test("expenses and bills have their own notes, and a bill's isn't copied into spending", async () => {
+  const { priya, on, house } = await household();
+  const split = { equally: [1, 2] };
+  const shop = { description: "Shop", amount: 1000, payerId: 1, date: "2026-12-28", split };
+  const rent = { description: "Rent", amount: 90000, payerId: 1, day: 5, split };
+  assert.equal((await priya("POST", "/expenses", { ...shop, note: "x".repeat(501) })).status, 400);
+  await priya("POST", "/expenses", shop);
+  await priya("POST", "/bills", { ...rent, note: " Reference: 14\nPaid by transfer " });
+  let h = await house();
+  assert.deepEqual([h.expenses[0]!.note, h.bills[0]!.note], ["", "Reference: 14\nPaid by transfer"]);
+
+  await priya("PUT", "/expenses/1", { ...shop, note: "For the party" });
+  on("2027-01-06");
+  h = await house();
+  assert.deepEqual(h.expenses.map((e) => [e.description, e.note]), [["Rent", ""], ["Shop", "For the party"]]);
+  await priya("PUT", "/bills/1", { ...rent, note: "" });
+  assert.equal((await house()).bills[0]!.note, "");
+});
+
 test("a bill keeps its exact shares every month, until they're changed or someone leaves", async () => {
   const { priya, on, house } = await household();
   const share = (one: number, two: number) => ({ exactly: [{ memberId: 1, amount: one }, { memberId: 2, amount: two }] });

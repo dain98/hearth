@@ -117,6 +117,8 @@ export const migrations = [
     id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
     edited_by INTEGER NOT NULL REFERENCES members(id), edited_on TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
   )`,
+  "ALTER TABLE expenses ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE bills ADD COLUMN note TEXT NOT NULL DEFAULT ''",
 ];
 
 export class Db {

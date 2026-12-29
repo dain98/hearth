@@ -52,6 +52,7 @@ export function MoneyPage() {
                         <span>
                           {e.isPayment ? `${nameOf(house, e.payerId)} paid ${e.shares[0]!.memberId === house.me.id ? "you" : memberOf(house, e.shares[0]!.memberId).name} back` : e.description}
                           {!e.isPayment && <small>{nameOf(house, e.payerId)} paid. {mine ? `Your share is ${cash(mine)}.` : "You're not in this one."}{e.hasReceipt && " Receipt attached."}</small>}
+                          {e.note && <small className="note">{e.note}</small>}
                         </span>
                         <b>{cash(e.amount)}</b>
                       </button>
@@ -101,7 +102,7 @@ export function MoneyPage() {
               {house.bills.map((b) => (
                 <li key={b.id}>
                   <button className="row" onClick={() => setBill(b)}>
-                    <span>{b.description}<small>{nameOf(house, b.payerId)} {b.payerId === house.me.id ? "pay" : "pays"}, next on {dayMonth(b.nextOn)}</small></span>
+                    <span>{b.description}<small>{nameOf(house, b.payerId)} {b.payerId === house.me.id ? "pay" : "pays"}, next on {dayMonth(b.nextOn)}</small>{b.note && <small className="note">{b.note}</small>}</span>
                     <b>{cash(b.amount)}</b>
                   </button>
                 </li>
@@ -214,12 +215,17 @@ function useSplit({ amount, shares, start, include = [], percentages }: {
   return { read, fields };
 }
 
+const NoteField = ({ value, onChange }: { value: string; onChange: (note: string) => void }) => (
+  <Field label="Note (optional)"><textarea rows={2} maxLength={500} value={value} onChange={(e) => onChange(e.target.value)} /></Field>
+);
+
 function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; photo?: File; onClose: () => void }) {
   const { house, act } = useHouse();
   const sharers = expense?.shares.map((s) => s.memberId) ?? everyone(house);
   const isEqual = !expense || splitEqually(expense.amount, sharers, expense.payerId)
     .every((s) => expense.shares.find((x) => x.memberId === s.memberId)?.amount === s.amount);
   const [description, setDescription] = useState(expense?.description ?? "");
+  const [note, setNote] = useState(expense?.note ?? "");
   const { currency } = house;
   const [amount, setAmount] = useState(expense ? moneyInput(expense.amount, currency) : "");
   const [date, setDate] = useState(expense?.date ?? house.today);
@@ -257,7 +263,7 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
   return (
     <Dialog title={expense ? "Edit expense" : "Add expense"} onClose={onClose}>
       <form onSubmit={onSubmit(async () => {
-        await act(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { description, amount: readMoney(amount, currency), date, payerId, split: split.read(), receipt });
+        await act(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { description, note, amount: readMoney(amount, currency), date, payerId, split: split.read(), receipt });
         onClose();
       })}>
         <div className="receipt">
@@ -277,6 +283,7 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
         </div>
         <MemberSelect label="Who paid?" value={payerId} onChange={setPayerId} include={involved} />
         {split.fields}
+        <NoteField value={note} onChange={setNote} />
         <ErrorNote>{error}</ErrorNote>
         <button disabled={busy || scan.busy}>{expense ? "Save expense" : "Add expense"}</button>
       </form>
@@ -288,6 +295,7 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
 function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void }) {
   const { house, act } = useHouse();
   const [description, setDescription] = useState(bill?.description ?? "");
+  const [note, setNote] = useState(bill?.note ?? "");
   const [amount, setAmount] = useState(bill ? moneyInput(bill.amount, house.currency) : "");
   const [day, setDay] = useState(bill?.day ?? 1);
   const [payerId, setPayerId] = useState(bill?.payerId ?? house.me.id);
@@ -300,7 +308,7 @@ function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void 
   return (
     <Dialog title={bill ? "Edit monthly bill" : "Add monthly bill"} onClose={onClose}>
       <form onSubmit={onSubmit(async () => {
-        await act(bill ? "PUT" : "POST", bill ? `/bills/${bill.id}` : "/bills", { description, amount: readMoney(amount, house.currency), day, payerId, split: split.read() });
+        await act(bill ? "PUT" : "POST", bill ? `/bills/${bill.id}` : "/bills", { description, note, amount: readMoney(amount, house.currency), day, payerId, split: split.read() });
         onClose();
       })}>
         <Field label="Bill"><input required maxLength={80} placeholder="Broadband" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
@@ -313,6 +321,7 @@ function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void 
         {day > 28 && <p>In shorter months it's added on the last day.</p>}
         <MemberSelect label="Who pays it?" value={payerId} onChange={setPayerId} />
         {split.fields}
+        <NoteField value={note} onChange={setNote} />
         <ErrorNote>{error}</ErrorNote>
         <button disabled={busy}>{bill ? "Save bill" : "Add bill"}</button>
       </form>

@@ -64,12 +64,13 @@ const choreInput = z.object({ name: text("The chore's name", 40), schedule, turn
 const turnInput = z.union([z.object({ done: z.boolean() }), z.object({ memberId: id, swap: z.boolean().default(false) })]);
 const shares = z.array(z.object({ memberId: id, amount: z.int().min(0) })).min(1).max(50);
 const split = z.union([z.object({ equally: ids }), z.object({ exactly: shares })]);
+const moneyNote = z.string().trim().max(500, "The note is too long.").default("");
 const expenseInput = z.object({
-  description: text("The description"), amount, payerId: id, date, receipt: photo(5_500_000), split,
+  description: text("The description"), note: moneyNote, amount, payerId: id, date, receipt: photo(5_500_000), split,
 });
 /** `after` is the ledger number on the sender's screen when they started. */
 const paymentInput = z.object({ from: id, to: id, amount, after: id });
-const billInput = z.object({ description: text("The description"), amount, payerId: id, day: z.int().min(1).max(31), split: z.union([split, z.object({ percentages: shares })]) });
+const billInput = z.object({ description: text("The description"), note: moneyNote, amount, payerId: id, day: z.int().min(1).max(31), split: z.union([split, z.object({ percentages: shares })]) });
 const MAX_DAYS = 730;
 const noteInput = z.object({ title: text("The title", 80), body: z.string().max(5000, "The note is too long.") });
 const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(MAX_DAYS, "Enter two years or less.") });
@@ -444,7 +445,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
   app.post("/api/bills", async (c) => {
     const b = await readBill(c);
     db.tx(() => {
-      const { id: billId } = db.run("INSERT INTO bills (description, amount, payer_id, day, next_on) VALUES (?, ?, ?, ?, ?)", b.description, b.amount, b.payerId, b.day, firstMonthly(now(), b.day));
+      const { id: billId } = db.run("INSERT INTO bills (description, note, amount, payer_id, day, next_on) VALUES (?, ?, ?, ?, ?, ?)", b.description, b.note, b.amount, b.payerId, b.day, firstMonthly(now(), b.day));
       house.setBillSplit(db, billId, b.split);
     });
     return state(c);
@@ -457,7 +458,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
       found(old);
       // Move within the month already scheduled, so a month is never charged twice.
       const nextOn = old!.day === b.day ? old!.next_on : firstMonthly(`${old!.next_on.slice(0, 7)}-01`, b.day);
-      db.run("UPDATE bills SET description = ?, amount = ?, payer_id = ?, day = ?, next_on = ? WHERE id = ?", b.description, b.amount, b.payerId, b.day, nextOn, param(c));
+      db.run("UPDATE bills SET description = ?, note = ?, amount = ?, payer_id = ?, day = ?, next_on = ? WHERE id = ?", b.description, b.note, b.amount, b.payerId, b.day, nextOn, param(c));
       house.setBillSplit(db, param(c), b.split);
     });
     return state(c);
