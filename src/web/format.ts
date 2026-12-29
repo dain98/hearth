@@ -10,6 +10,7 @@ const format = (options: Intl.DateTimeFormatOptions) => {
 export const dayMonth = format({ day: "numeric", month: "short" });
 export const weekday = format({ weekday: "long" });
 export const weekdayDate = format({ weekday: "short", day: "numeric", month: "short" });
+export const month = format({ month: "long" });
 export const monthYear = format({ month: "long", year: "numeric" });
 
 export const money = (amount: number, currency: string) =>

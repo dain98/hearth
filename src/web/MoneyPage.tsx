@@ -4,7 +4,7 @@ import { payOptions } from "../shared/pay.ts";
 import { readReceiptText, type ReceiptFacts } from "../shared/receipt.ts";
 import type { Bill, Expense } from "../shared/types.ts";
 import { call, useHouse, useTask } from "./api.ts";
-import { dayMonth, memberOf, money, moneyInput, monthYear, nameOf, parseMoney } from "./format.ts";
+import { dayMonth, memberOf, money, moneyInput, month, monthYear, nameOf, parseMoney } from "./format.ts";
 import { PercentSliders } from "./PercentSliders.tsx";
 import { openImage, shrink, toJpeg } from "./photo.ts";
 import { readText } from "./scan.ts";
@@ -292,6 +292,26 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
   );
 }
 
+/** Adds a month of a bill to spending without waiting for its day. */
+function PaidBill({ bill, onDone }: { bill: Bill; onDone: () => void }) {
+  const { house, act } = useHouse();
+  const { busy, error, run } = useTask();
+  const [open, setOpen] = useState(false);
+  if (!open) return <button type="button" className="quiet" onClick={() => setOpen(true)}>Already paid?</button>;
+  return (
+    <div className="confirm">
+      <p>Add {money(bill.amount, house.currency)} to Spending now, paid by {bill.payerId === house.me.id ? "you" : memberOf(house, bill.payerId).name}. That month won't be added again. If the amount or payer was different, change it in Spending afterwards.</p>
+      <div className="actions">
+        {[bill.missedOn, bill.nextOn].map((on) => on && (
+          <button key={on} type="button" className="quiet" disabled={busy} onClick={() => run(async () => { await act("POST", `/bills/${bill.id}/paid`, { on }); onDone(); })}>Add {month(on)}'s, due {dayMonth(on)}</button>
+        ))}
+        <button type="button" className="quiet" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+    </div>
+  );
+}
+
 function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void }) {
   const { house, act } = useHouse();
   const [description, setDescription] = useState(bill?.description ?? "");
@@ -325,6 +345,7 @@ function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void 
         <ErrorNote>{error}</ErrorNote>
         <button disabled={busy}>{bill ? "Save bill" : "Add bill"}</button>
       </form>
+      {bill && <PaidBill bill={bill} onDone={onClose} />}
       {bill && <Remove label="Delete bill" confirm={`Stop adding ${bill.description} each month? Past ones stay in Spending.`} path={`/bills/${bill.id}`} onDone={onClose} />}
     </Dialog>
   );

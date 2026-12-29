@@ -29,6 +29,8 @@ export type Expense = {
 };
 export type Bill = {
   id: number; description: string; note: string; amount: number; payerId: number; day: number; nextOn: string; split: Split;
+  /** When it was last due, if that month was never added to spending. */
+  missedOn: string | null;
 };
 export type Supply = { id: number; name: string; lastsDays: number; stockedOn: string; daysLeft: number; needed: boolean; out: boolean };
 /** `revision` goes up with every edit, so an edit made from an older copy can be refused. */

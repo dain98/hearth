@@ -40,6 +40,11 @@ for (const [size, viewport] of [["computer", { width: 1280, height: 900 }], ["ph
     await page.getByLabel("Allen, percent").fill("80");
     await expect(page.getByLabel("Allen, percent")).toHaveValue("60");
     expect.soft(await problems(page), "percentages").toEqual([]);
+    await page.goto("/money");
+    await page.locator(".row", { hasText: "Rent" }).click();
+    await page.getByRole("button", { name: "Already paid?" }).click();
+    await expect(page.getByRole("button", { name: /^Add \w+'s, due / })).toHaveCount(2);
+    expect.soft(await problems(page), "already paid").toEqual([]);
     expect(errors).toEqual([]);
   });
 }

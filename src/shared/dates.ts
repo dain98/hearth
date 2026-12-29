@@ -18,6 +18,11 @@ export function nextMonthly(date: string, day: number) {
   return monthDay(y, m + 1, day);
 }
 
+export function previousMonthly(date: string, day: number) {
+  const [y, m] = date.split("-").map(Number) as [number, number];
+  return monthDay(y, m - 1, day);
+}
+
 /** The first date on or after `from` that falls on `day` of a month. */
 export function firstMonthly(from: string, day: number) {
   const [y, m] = from.split("-").map(Number) as [number, number];

@@ -1,4 +1,4 @@
-import { addDays, dateInWeek, daysBetween, localNow, nextMonthly, weekOf } from "../shared/dates.ts";
+import { addDays, dateInWeek, daysBetween, localNow, nextMonthly, previousMonthly, weekOf } from "../shared/dates.ts";
 import { ALL, apportion, settle, shareOut, type Share, type Split } from "../shared/money.ts";
 import { lastSlotBefore, slots, startFrom, type Schedule, type Slot, type TurnBy } from "../shared/schedule.ts";
 import type { Bill, Chore, Expense, House, Member, Note, Supply, Turn } from "../shared/types.ts";
@@ -136,11 +136,14 @@ export function saveExpense(db: Db, e: ExpenseInput, id?: number) {
 }
 
 const getBills = (db: Db): Bill[] =>
-  db.all<Omit<Bill, "split">>("SELECT id, description, note, amount, payer_id AS payerId, day, next_on AS nextOn FROM bills ORDER BY next_on, id").map((b) => {
+  db.all<Omit<Bill, "split" | "missedOn"> & { lastOn: string | null }>("SELECT id, description, note, amount, payer_id AS payerId, day, next_on AS nextOn, last_on AS lastOn FROM bills ORDER BY next_on, id").map(({ lastOn, ...b }) => {
+    const before = previousMonthly(b.nextOn, b.day);
+    // Compared by month, because the day can be changed in between.
+    const missedOn = lastOn && lastOn.slice(0, 7) >= before.slice(0, 7) ? null : before;
     const rows = db.all<{ memberId: number; amount: number | null; percent: number | null }>("SELECT member_id AS memberId, amount, percent FROM bill_members WHERE bill_id = ? ORDER BY member_id", b.id);
     const exactly = rows.flatMap(({ memberId, amount }) => amount === null ? [] : [{ memberId, amount }]);
     const percentages = rows.flatMap(({ memberId, percent }) => percent === null ? [] : [{ memberId, amount: percent }]);
-    return { ...b, split: exactly.length ? { exactly } : percentages.length ? { percentages } : { equally: rows.map((r) => r.memberId) } };
+    return { ...b, missedOn, split: exactly.length ? { exactly } : percentages.length ? { percentages } : { equally: rows.map((r) => r.memberId) } };
   });
 
 export function setBillSplit(db: Db, billId: number, split: Split) {
@@ -153,13 +156,27 @@ export function setBillSplit(db: Db, billId: number, split: Split) {
 }
 
 /** Adds an expense for every bill date that has arrived, including ones missed while the server was off. */
+const addBill = (db: Db, b: Bill, date: string) =>
+  saveExpense(db, { description: b.description, amount: b.amount, payerId: b.payerId, date, shares: shareOut(b.split, b.amount, b.payerId) });
+
+/** Adds a bill that was already paid. `on` is its due date, which says which month it was for. */
+export function addPaidBill(db: Db, id: number, on: string, date: string) {
+  const b = getBills(db).find((x) => x.id === id);
+  if (!b) return "gone";
+  if (on !== b.nextOn && on !== b.missedOn) return "added";
+  addBill(db, b, on < date ? on : date);
+  db.run("UPDATE bills SET last_on = ?, next_on = ? WHERE id = ?", on, on === b.nextOn ? nextMonthly(on, b.day) : b.nextOn, id);
+  return "ok";
+}
+
 export function postBills(db: Db, date: string) {
   if (!db.get("SELECT 1 FROM bills WHERE next_on <= ?", date)) return;
   db.tx(() => {
     for (const b of getBills(db)) {
       let on = b.nextOn;
       for (; on <= date; on = nextMonthly(on, b.day)) {
-        saveExpense(db, { description: b.description, amount: b.amount, payerId: b.payerId, date: on, shares: shareOut(b.split, b.amount, b.payerId) });
+        addBill(db, b, on);
+        db.run("UPDATE bills SET last_on = ? WHERE id = ?", on, b.id);
       }
       db.run("UPDATE bills SET next_on = ? WHERE id = ?", on, b.id);
     }

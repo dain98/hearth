@@ -464,6 +464,14 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     });
     return state(c);
   });
+  app.post("/api/bills/:id/paid", async (c) => {
+    const { on } = await read(c, z.object({ on: date }));
+    house.postBills(db, now());
+    const result = db.tx(() => house.addPaidBill(db, param(c), on, now()));
+    found(result !== "gone");
+    if (result === "added") throw fail(409, "That month has already been added to Spending, or the bill's day was changed.");
+    return state(c);
+  });
   app.delete("/api/bills/:id", (c) => {
     house.postBills(db, now());
     found(db.run("DELETE FROM bills WHERE id = ?", param(c)).changes);
