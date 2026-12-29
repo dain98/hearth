@@ -264,6 +264,30 @@ test("a bill keeps its exact shares every month, until they're changed or someon
   assert.deepEqual((await house()).bills[0]!.split, { equally: [1, 2] });
 });
 
+test("percentages follow the bill's amount, and pass on in proportion when someone leaves", async () => {
+  const { priya, on, house, join, client } = await household();
+  assert.equal((await join(client(), "Ada", "#64c08f")).status, 200);
+  const pc = (...p: number[]) => ({ percentages: p.map((amount, i) => ({ memberId: i + 1, amount })) });
+  const bill = { description: "Rent", amount: 100_000, payerId: 1, day: 5, split: pc(4000, 3000, 3000) };
+  assert.equal((await priya("POST", "/bills", { ...bill, split: pc(4000, 3000, 2999) })).status, 400);
+  assert.equal((await priya("POST", "/bills", bill)).status, 200);
+  assert.equal((await priya("PUT", "/bills/1", { ...bill, amount: 100_001 })).status, 200);
+  assert.equal((await priya("DELETE", "/members/3")).status, 200);
+  assert.deepEqual((await house()).bills[0]!.split, pc(5714, 4286));
+  on("2027-01-05");
+  const { shares } = (await house()).expenses[0]!;
+  assert.deepEqual(shares, [{ memberId: 1, amount: 57141 }, { memberId: 2, amount: 42860 }]);
+});
+
+test("removing the only person on a bill asks first, so the bill never vanishes", async () => {
+  for (const split of [{ equally: [2] }, { exactly: [{ memberId: 2, amount: 5000 }] }, { percentages: [{ memberId: 2, amount: 10000 }] }]) {
+    const { priya, house } = await household();
+    await priya("POST", "/bills", { description: "Parking", amount: 5000, payerId: 1, day: 5, split });
+    assert.equal((await priya("DELETE", "/members/2")).status, 409);
+    assert.equal((await house()).bills.length, 1);
+  }
+});
+
 test("supplies learn from running out, and buying splits the cost", async () => {
   const { priya, on, house } = await household();
   await priya("POST", "/supplies", { name: "Toilet roll", lastsDays: 30 });

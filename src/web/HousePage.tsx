@@ -40,7 +40,7 @@ export function HousePage() {
                 {me.isHost && m.id !== me.id && (
                   <>
                     <button className="quiet" disabled={busy} onClick={() => makeLink(`/members/${m.id}/reset`, `Send this to ${m.name} to choose a new password.`)}>Reset password</button>
-                    <Remove label="Remove" confirm={`Remove ${m.name} from the house? Their turns pass to everyone else, and past spending stays.`} path={`/members/${m.id}`} />
+                    <Remove label="Remove" confirm={`Remove ${m.name} from the house? Their turns and share of the bills pass to everyone else, and past spending stays.`} path={`/members/${m.id}`} />
                   </>
                 )}
               </li>
@@ -66,7 +66,7 @@ function HouseSettings() {
   return (
     <form onChange={() => setSaved(false)} onSubmit={onSubmit(async () => { await act("PUT", "/house", { name, currency, timezone, reminderHour }); setSaved(true); })}>
       <h2>House settings</h2>
-      <Field label="House name"><input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="House name" hint="A nickname is best. Anyone you send an invite link to can see it."><input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Currency" hint={currency === house.currency ? undefined : "Amounts keep their numbers. Only the currency changes."}>
         <CurrencySelect value={currency} onChange={setCurrency} />
       </Field>

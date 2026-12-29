@@ -10,9 +10,22 @@ export function splitEqually(amount: number, memberIds: number[], payerId: numbe
   return ids.map((memberId, i) => ({ memberId, amount: base + (i < odd ? 1 : 0) }));
 }
 
-export type Split = { equally: number[] } | { exactly: Share[] };
+/** Divides a total in proportion to the weights. Odd pennies go to whoever lost the most to rounding. */
+export function apportion(total: number, weights: Share[]): Share[] {
+  const whole = weights.reduce((t, w) => t + w.amount, 0);
+  const parts = weights.map(({ memberId, amount }) => {
+    const lost = (total * amount) % whole;
+    return { memberId, amount: (total * amount - lost) / whole, lost };
+  });
+  const odd = total - parts.reduce((t, p) => t + p.amount, 0);
+  return parts.sort((a, b) => b.lost - a.lost).map(({ memberId, amount }, i) => ({ memberId, amount: amount + (i < odd ? 1 : 0) }));
+}
+
+/** 100%, in the hundredths of a percent that percentages are counted in. */
+export const ALL = 10_000;
+export type Split = { equally: number[] } | { exactly: Share[] } | { percentages: Share[] };
 export const shareOut = (split: Split, amount: number, payerId: number) =>
-  "equally" in split ? splitEqually(amount, split.equally, payerId) : split.exactly;
+  "equally" in split ? splitEqually(amount, split.equally, payerId) : "exactly" in split ? split.exactly : apportion(amount, split.percentages);
 
 /** Turns balances (positive: is owed) into at most n-1 payments. */
 export function settle(balances: Map<number, number>): Transfer[] {

@@ -16,8 +16,9 @@ export const money = (amount: number, currency: string) =>
   new Intl.NumberFormat(undefined, { style: "currency", currency, minimumFractionDigits: currencyDigits(currency), maximumFractionDigits: currencyDigits(currency) }).format(amount / 10 ** currencyDigits(currency));
 
 /** Reads "18.40" or "18,40" as 1840. NaN if it isn't a plain amount. */
-export function parseMoney(text: string, currency: string) {
-  const d = currencyDigits(currency);
+export const parseMoney = (text: string, currency: string) => parseDecimal(text, currencyDigits(currency));
+/** Reads "12.5" as a whole number of the smallest unit, given how many decimals it has. */
+export function parseDecimal(text: string, d: number) {
   const m = /^(\d+)(?:[.,](\d+))?$/.exec(text.trim());
   if (!m || (m[2]?.length ?? 0) > d) return NaN;
   return Number(m[1]! + (m[2] ?? "").padEnd(d, "0"));
