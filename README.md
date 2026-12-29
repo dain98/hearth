@@ -24,14 +24,13 @@ One copy of Hearth is one house. For another, repeat this in a different folder 
 
 ## Run it on Railway
 
-1. In Railway, create a project from the GitHub repo `dain98/hearth`.
-2. Attach a volume to the service, mounted at `/data`. Hearth won't run without one, because every deploy would erase the house. Until then Railway may show the deploy as successful, but the log says what's missing.
-3. Under Settings, set the healthcheck path to `/api/session`, so a deploy that isn't working is never swapped in.
-4. Press Deploy to apply both changes.
-5. Under Settings, Networking, generate a domain.
-6. Open it and enter the setup code from the new deploy's log.
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/hearth?referralCode=OIcwSe&utm_medium=integration&utm_source=template&utm_campaign=generic)
 
-Keep it at one replica, with app sleeping off so that reminders are sent. Expect a few seconds of downtime on each deploy, because a volume can only be used by one copy at a time.
+When the deploy finishes, open the service's address and enter the `HEARTH_SETUP_CODE` from its Variables tab. It's also in the deploy log.
+
+Keep it at one replica, with app sleeping off so that reminders are sent. Expect a few seconds of downtime on each update, because a volume can only be used by one copy at a time.
+
+If you build the service yourself instead, attach a volume at `/data`, set the healthcheck path to `/api/session`, and press Deploy. Hearth won't run on Railway without a volume, because every deploy would erase the house. Railway may still show such a deploy as successful, but the log says what's missing.
 
 ## Settings
 
