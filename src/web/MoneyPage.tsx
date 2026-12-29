@@ -4,7 +4,8 @@ import { payOptions } from "../shared/pay.ts";
 import { readReceiptText, type ReceiptFacts } from "../shared/receipt.ts";
 import type { Bill, Expense } from "../shared/types.ts";
 import { call, useHouse, useTask } from "./api.ts";
-import { dayMonth, list, memberOf, money, moneyInput, monthYear, nameOf, parseDecimal, parseMoney } from "./format.ts";
+import { dayMonth, memberOf, money, moneyInput, monthYear, nameOf, parseMoney } from "./format.ts";
+import { PercentSliders } from "./PercentSliders.tsx";
 import { openImage, shrink, toJpeg } from "./photo.ts";
 import { readText } from "./scan.ts";
 import { CopyField, Dialog, ErrorNote, everyone, Field, MemberChecks, MemberSelect, MoneyField, PhotoButton, readMoney, Remove } from "./ui.tsx";
@@ -165,11 +166,10 @@ function PaymentDialog({ payment, onClose }: { payment: Expense; onClose: () => 
 
 type SplitKind = "equal" | "exact" | "percent";
 const kindOf = (split: Split): SplitKind => "equally" in split ? "equal" : "exactly" in split ? "exact" : "percent";
-type Typed = Record<number, string>;
 
 /** The "How is it split?" part of a form, starting from the shares it already has. */
-function useSplit({ amount, payerId, shares, start, include = [], percentages }: {
-  amount: string; payerId: number; shares?: Share[]; start: SplitKind; include?: number[];
+function useSplit({ amount, shares, start, include = [], percentages }: {
+  amount: string; shares?: Share[]; start: SplitKind; include?: number[];
   /** Offers splitting by percentage, starting from these. */
   percentages?: Share[];
 }) {
@@ -177,32 +177,19 @@ function useSplit({ amount, payerId, shares, start, include = [], percentages }:
   const { currency } = house;
   const [kind, setKind] = useState(start);
   const [equally, setEqually] = useState(shares?.map((s) => s.memberId) ?? everyone(house));
-  const [exactly, setExactly] = useState<Typed>(() => Object.fromEntries(shares?.map((s) => [s.memberId, moneyInput(s.amount, currency)]) ?? []));
-  const [percents, setPercents] = useState<Typed>(() => Object.fromEntries(percentages?.map((s) => [s.memberId, String(s.amount / 100)]) ?? []));
+  const [exactly, setExactly] = useState<Record<number, string>>(() => Object.fromEntries(shares?.map((s) => [s.memberId, moneyInput(s.amount, currency)]) ?? []));
   const people = house.members.filter((m) => m.active || include.includes(m.id));
+  const [percents, setPercents] = useState<Share[]>(() => people.map((m) => ({ memberId: m.id, amount: percentages?.find((s) => s.memberId === m.id)?.amount ?? 0 })));
   const total = parseMoney(amount, currency);
-  const parse = (text: string) => kind === "exact" ? parseMoney(text, currency) : parseDecimal(text, 2);
-  const typed = kind === "exact" ? exactly : percents;
-  const entered = people.filter((m) => typed[m.id]?.trim()).map((m) => ({ memberId: m.id, amount: parse(typed[m.id]!) }));
-  const left = (kind === "exact" ? total : ALL) - entered.reduce((t, s) => t + s.amount, 0);
-  const show = (n: number) => kind === "exact" ? money(n, currency) : `${n / 100}%`;
+  const entered = people.filter((m) => exactly[m.id]?.trim());
+  const left = total - entered.reduce((t, m) => t + parseMoney(exactly[m.id]!, currency), 0);
 
   const read = (): Split => {
     if (kind === "equal") return { equally };
+    if (kind === "percent") return { percentages: percents };
     if (!entered.length) throw new Error("Enter at least one person's share.");
-    if (kind === "exact") return { exactly: entered.map((s) => ({ ...s, amount: readMoney(typed[s.memberId]!, currency) })) };
-    if (entered.some((s) => Number.isNaN(s.amount))) throw new Error("Enter percentages like 25 or 33.33.");
-    return { percentages: entered };
+    return { exactly: entered.map((m) => ({ memberId: m.id, amount: readMoney(exactly[m.id]!, currency) })) };
   };
-  const status = () => {
-    if (Number.isNaN(left)) return "";
-    if (left > 0) return `${show(left)} still to share out.`;
-    if (left < 0) return `The shares are ${show(-left)} over the total.`;
-    if (kind === "exact" || !total) return "";
-    const each = new Map(shareOut({ percentages: entered }, total, payerId).map((s) => [s.memberId, s.amount]));
-    return `${list(people.filter((m) => each.get(m.id)).map((m) => `${m.name} ${money(each.get(m.id)!, currency)}`))}.`;
-  };
-  const set = (id: number, value: string) => (kind === "exact" ? setExactly : setPercents)({ ...typed, [id]: value });
   const fields = (
     <>
       <Field label="How is it split?">
@@ -212,16 +199,14 @@ function useSplit({ amount, payerId, shares, start, include = [], percentages }:
           <option value="exact">By exact amounts</option>
         </select>
       </Field>
-      {kind === "equal" ? <MemberChecks legend="Between" value={equally} onChange={setEqually} include={include} /> : (
+      {kind === "equal" ? <MemberChecks legend="Between" value={equally} onChange={setEqually} include={include} /> : kind === "percent" ? <PercentSliders value={percents} onChange={setPercents} total={total} /> : (
         <>
           <div className="shares">
             {people.map((m) => (
-              <Field key={m.id} label={`${m.name} (${kind === "exact" ? currency : "%"})`}>
-                <input inputMode="decimal" autoComplete="off" value={typed[m.id] ?? ""} onChange={(e) => set(m.id, e.target.value)} />
-              </Field>
+              <MoneyField key={m.id} label={m.name} required={false} value={exactly[m.id] ?? ""} onChange={(v) => setExactly({ ...exactly, [m.id]: v })} />
             ))}
           </div>
-          {status() && <p role="status">{status()}</p>}
+          {!Number.isNaN(left) && left !== 0 && <p role="status">{left > 0 ? `${money(left, currency)} still to share out.` : `The shares are ${money(-left, currency)} over the total.`}</p>}
         </>
       )}
     </>
@@ -266,7 +251,7 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
   });
 
   const involved = expense ? [expense.payerId, ...sharers] : [];
-  const split = useSplit({ amount, payerId, shares: expense?.shares, start: isEqual ? "equal" : "exact", include: involved });
+  const split = useSplit({ amount, shares: expense?.shares, start: isEqual ? "equal" : "exact", include: involved });
   const image = receipt ? `data:image/jpeg;base64,${receipt}` : receipt === undefined && expense?.hasReceipt ? `/api/expenses/${expense.id}/receipt` : null;
 
   return (
@@ -307,8 +292,10 @@ function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void 
   const [day, setDay] = useState(bill?.day ?? 1);
   const [payerId, setPayerId] = useState(bill?.payerId ?? house.me.id);
   const shares = bill ? shareOut(bill.split, bill.amount, bill.payerId) : undefined;
-  const percentages = bill && "percentages" in bill.split ? bill.split.percentages : shares ? apportion(ALL, shares) : [];
-  const split = useSplit({ amount, payerId, shares, start: bill ? kindOf(bill.split) : "equal", percentages });
+  const percentages = bill && "percentages" in bill.split ? bill.split.percentages
+    : bill && "exactly" in bill.split ? apportion(ALL, bill.split.exactly)
+    : splitEqually(ALL, bill && "equally" in bill.split ? bill.split.equally : everyone(house), payerId);
+  const split = useSplit({ amount, shares, start: bill ? kindOf(bill.split) : "equal", percentages });
   const { busy, error, onSubmit } = useTask();
   return (
     <Dialog title={bill ? "Edit monthly bill" : "Add monthly bill"} onClose={onClose}>

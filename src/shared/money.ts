@@ -23,6 +23,16 @@ export function apportion(total: number, weights: Share[]): Share[] {
 
 /** 100%, in the hundredths of a percent that percentages are counted in. */
 export const ALL = 10_000;
+/** Sets one person's percentage. The others keep their proportions and make up the rest, except anyone locked. */
+export function rebalance(from: Share[], memberId: number, percent: number, locked: number[]): Share[] {
+  const others = from.filter((s) => s.memberId !== memberId && !locked.includes(s.memberId));
+  if (!others.length) return from;
+  const room = ALL - from.reduce((t, s) => t + (s.memberId !== memberId && locked.includes(s.memberId) ? s.amount : 0), 0);
+  const amount = Math.min(percent, room);
+  const weights = others.some((s) => s.amount) ? others : others.map((s) => ({ ...s, amount: 1 }));
+  const next = new Map(apportion(room - amount, weights).map((s) => [s.memberId, s.amount])).set(memberId, amount);
+  return from.map((s) => ({ ...s, amount: next.get(s.memberId) ?? s.amount }));
+}
 export type Split = { equally: number[] } | { exactly: Share[] } | { percentages: Share[] };
 export const shareOut = (split: Split, amount: number, payerId: number) =>
   "equally" in split ? splitEqually(amount, split.equally, payerId) : "exactly" in split ? split.exactly : apportion(amount, split.percentages);

@@ -32,6 +32,11 @@ for (const [size, viewport] of [["computer", { width: 1280, height: 900 }], ["ph
       await expect(page.getByRole("dialog")).toBeVisible();
       expect.soft(await problems(page), button).toEqual([]);
     }
+    await page.goto("/money");
+    await page.getByRole("button", { name: "Add monthly bill" }).click();
+    await page.getByLabel("How is it split?").selectOption("percent");
+    await page.getByLabel("Lock Dain").click();
+    expect.soft(await problems(page), "percentages").toEqual([]);
     expect(errors).toEqual([]);
   });
 }
