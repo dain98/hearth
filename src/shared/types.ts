@@ -1,4 +1,4 @@
-import type { Share, Transfer } from "./money.ts";
+import type { Share, Split, Transfer } from "./money.ts";
 import type { PayDetails } from "./pay.ts";
 import type { Schedule, TurnBy } from "./schedule.ts";
 
@@ -28,7 +28,7 @@ export type Expense = {
   isPayment: boolean; hasReceipt: boolean; shares: Share[];
 };
 export type Bill = {
-  id: number; description: string; amount: number; payerId: number; day: number; nextOn: string; memberIds: number[];
+  id: number; description: string; amount: number; payerId: number; day: number; nextOn: string; split: Split;
 };
 export type Supply = { id: number; name: string; lastsDays: number; stockedOn: string; daysLeft: number; needed: boolean; out: boolean };
 

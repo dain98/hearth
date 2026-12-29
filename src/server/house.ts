@@ -1,5 +1,5 @@
 import { addDays, dateInWeek, daysBetween, localNow, nextMonthly, weekOf } from "../shared/dates.ts";
-import { settle, splitEqually, type Share } from "../shared/money.ts";
+import { ALL, apportion, settle, shareOut, type Share, type Split } from "../shared/money.ts";
 import { lastSlotBefore, slots, startFrom, type Schedule, type Slot, type TurnBy } from "../shared/schedule.ts";
 import type { Bill, Chore, Expense, House, Member, Supply, Turn } from "../shared/types.ts";
 import type { Db } from "./db.ts";
@@ -95,7 +95,7 @@ export function joinRotations(db: Db, memberId: number, date: string) {
   }
 }
 
-/** Takes a departing housemate out of upcoming turns and bills. Call once they are inactive. */
+/** Takes a departing housemate out of upcoming turns and bills. Call once they are inactive, and no bill needs them. */
 export function leaveHouse(db: Db, memberId: number, date: string) {
   for (const c of getChores(db, date)) {
     db.run("DELETE FROM handovers WHERE chore_id = ? AND member_id = ? AND due >= ?", c.id, memberId, running(c, date).due);
@@ -103,8 +103,11 @@ export function leaveHouse(db: Db, memberId: number, date: string) {
     const rest = c.rotation.filter((id) => id !== memberId);
     updateChore(db, c.id, { ...c, rotation: rest.length ? rest : activeIds(db) }, date);
   }
+  for (const { id, split } of getBills(db)) {
+    if (!("percentages" in split) || !split.percentages.some((s) => s.memberId === memberId)) continue;
+    setBillSplit(db, id, { percentages: apportion(ALL, split.percentages.filter((s) => s.memberId !== memberId)) });
+  }
   db.run("DELETE FROM bill_members WHERE member_id = ?", memberId);
-  db.run("DELETE FROM bills WHERE id NOT IN (SELECT bill_id FROM bill_members)");
 }
 
 export function balances(db: Db) {
@@ -133,9 +136,21 @@ export function saveExpense(db: Db, e: ExpenseInput, id?: number) {
 }
 
 const getBills = (db: Db): Bill[] =>
-  db.all<Omit<Bill, "memberIds">>("SELECT id, description, amount, payer_id AS payerId, day, next_on AS nextOn FROM bills ORDER BY next_on, id").map((b) => ({
-    ...b, memberIds: db.all<{ member_id: number }>("SELECT member_id FROM bill_members WHERE bill_id = ? ORDER BY member_id", b.id).map((m) => m.member_id),
-  }));
+  db.all<Omit<Bill, "split">>("SELECT id, description, amount, payer_id AS payerId, day, next_on AS nextOn FROM bills ORDER BY next_on, id").map((b) => {
+    const rows = db.all<{ memberId: number; amount: number | null; percent: number | null }>("SELECT member_id AS memberId, amount, percent FROM bill_members WHERE bill_id = ? ORDER BY member_id", b.id);
+    const exactly = rows.flatMap(({ memberId, amount }) => amount === null ? [] : [{ memberId, amount }]);
+    const percentages = rows.flatMap(({ memberId, percent }) => percent === null ? [] : [{ memberId, amount: percent }]);
+    return { ...b, split: exactly.length ? { exactly } : percentages.length ? { percentages } : { equally: rows.map((r) => r.memberId) } };
+  });
+
+export function setBillSplit(db: Db, billId: number, split: Split) {
+  db.run("DELETE FROM bill_members WHERE bill_id = ?", billId);
+  const add = (memberId: number, amount: number | null, percent: number | null) =>
+    db.run("INSERT INTO bill_members (bill_id, member_id, amount, percent) VALUES (?, ?, ?, ?)", billId, memberId, amount, percent);
+  if ("equally" in split) for (const m of split.equally) add(m, null, null);
+  else if ("exactly" in split) for (const s of split.exactly.filter((x) => x.amount)) add(s.memberId, s.amount, null);
+  else for (const s of split.percentages.filter((x) => x.amount)) add(s.memberId, null, s.amount);
+}
 
 /** Adds an expense for every bill date that has arrived, including ones missed while the server was off. */
 export function postBills(db: Db, date: string) {
@@ -144,7 +159,7 @@ export function postBills(db: Db, date: string) {
     for (const b of getBills(db)) {
       let on = b.nextOn;
       for (; on <= date; on = nextMonthly(on, b.day)) {
-        saveExpense(db, { description: b.description, amount: b.amount, payerId: b.payerId, date: on, shares: splitEqually(b.amount, b.memberIds, b.payerId) });
+        saveExpense(db, { description: b.description, amount: b.amount, payerId: b.payerId, date: on, shares: shareOut(b.split, b.amount, b.payerId) });
       }
       db.run("UPDATE bills SET next_on = ? WHERE id = ?", on, b.id);
     }

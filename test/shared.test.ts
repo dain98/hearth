@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { firstMonthly, localNow, nextMonthly, weekdayOf, weekOf } from "../src/shared/dates.ts";
 import { PALETTE, tooAlike, tooDark } from "../src/shared/colors.ts";
-import { settle, splitEqually } from "../src/shared/money.ts";
+import { rebalance, settle, splitEqually } from "../src/shared/money.ts";
 import { payOptions } from "../src/shared/pay.ts";
 import { readReceiptText } from "../src/shared/receipt.ts";
 import { describe, slots, startFrom, type Schedule } from "../src/shared/schedule.ts";
@@ -102,4 +102,15 @@ test("receipts give up their total, date and shop", () => {
   assert.deepEqual(read("이마트 성수점\n2026-12-20 13:22\n우유 2,980\n부가세 1,164\n합 계 12,800\n카드 12,800", "KRW"),
     { shop: "이마트 성수점", amount: 12800, date: "2026-12-20" });
   assert.deepEqual(read("~~ -- 8\nblur"), { shop: "blur", amount: null, date: null });
+});
+
+test("moving one percentage keeps the others in proportion, leaves locked ones alone and always totals 100%", () => {
+  const from = (...p: number[]) => p.map((amount, i) => ({ memberId: i + 1, amount }));
+  const move = (start: number[], id: number, to: number, locked: number[] = []) => rebalance(from(...start), id, to, locked).map((s) => s.amount);
+  assert.deepEqual(move([4000, 4000, 2000], 1, 7000), [7000, 2000, 1000]);
+  assert.deepEqual(move([5000, 5000, 0], 3, 2000), [4000, 4000, 2000]);
+  assert.deepEqual(move([10000, 0, 0], 1, 4000), [4000, 3000, 3000]);
+  assert.deepEqual(move([4000, 3000, 3000], 2, 9000, [1]), [4000, 6000, 0]);
+  assert.deepEqual(move([4000, 6000], 2, 1000, [1]), [4000, 6000]);
+  for (let to = 0; to <= 10000; to += 37) assert.equal(move([3333, 3333, 3334], 2, to).reduce((a, b) => a + b), 10000);
 });

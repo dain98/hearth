@@ -74,7 +74,7 @@ function App() {
 
   const entered = () => { go("/"); void load(); };
   const current = pages.find((p) => p.path === path) ?? pages[0]!;
-  useEffect(() => { document.title = house ? `${current.name} at ${house.name}` : "Hearth"; }, [house, current]);
+  useEffect(() => { document.title = house ? `${current.name} · Hearth` : "Hearth"; }, [house, current]);
 
   if (path.startsWith("/join/")) return <Join token={path.slice("/join/".length)} onDone={entered} />;
   if (!session) return offline ? <main className="alone"><h1>{offline}</h1><button onClick={load}>Try again</button></main> : null;

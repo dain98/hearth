@@ -109,6 +109,9 @@ export const migrations = [
   UPDATE expenses SET entry = id;
   UPDATE house SET ledger = (SELECT COALESCE(MAX(id), 0) FROM expenses);
   `,
+  // A bill's members have an amount, a percent (in hundredths), or neither when it's split equally.
+  "ALTER TABLE bill_members ADD COLUMN amount INTEGER",
+  "ALTER TABLE bill_members ADD COLUMN percent INTEGER",
 ];
 
 export class Db {

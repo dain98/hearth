@@ -19,7 +19,7 @@ test("a new house: set up, add a chore, invite someone, share a cost, sign back 
 
   await page.getByRole("link", { name: "House", exact: true }).click();
   await page.getByRole("button", { name: "Invite housemate" }).click();
-  const link = await page.getByLabel("Link").inputValue();
+  const link = await page.getByLabel(/^Link/).inputValue();
   const guest = await (await browser.newContext()).newPage();
   await guest.goto(link);
   await guest.getByLabel("Your name").fill("Allen");

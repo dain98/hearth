@@ -49,8 +49,8 @@ export function Setup({ needsCode, onDone }: { needsCode: boolean; onDone: () =>
             <input required autoComplete="off" autoCapitalize="none" spellCheck={false} value={form.code} onChange={(e) => set({ code: e.target.value })} />
           </Field>
         )}
-        <Field label="What do you call the house?">
-          <input maxLength={40} required placeholder="14 Alder Road" value={form.houseName} onChange={(e) => set({ houseName: e.target.value })} />
+        <Field label="What do you call the house?" hint="A nickname is best. Anyone you send an invite link to can see it.">
+          <input maxLength={40} required placeholder="The Ping Pong House" value={form.houseName} onChange={(e) => set({ houseName: e.target.value })} />
         </Field>
         <Field label="Currency">
           <CurrencySelect value={form.currency} onChange={(currency) => set({ currency })} />
