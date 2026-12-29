@@ -255,7 +255,13 @@ test("expenses and bills have their own notes, and a bill's isn't copied into sp
   on("2027-01-06");
   h = await house();
   assert.deepEqual(h.expenses.map((e) => [e.description, e.note]), [["Rent", ""], ["Shop", "For the party"]]);
+  await priya("PUT", "/expenses/1", { ...shop, amount: 1200 });
+  await priya("PUT", "/bills/1", { ...rent, amount: 95000 });
+  h = await house();
+  assert.deepEqual([h.expenses[1]!.note, h.bills[0]!.note], ["For the party", "Reference: 14\nPaid by transfer"]);
+  await priya("PUT", "/expenses/1", { ...shop, note: "" });
   await priya("PUT", "/bills/1", { ...rent, note: "" });
+  assert.equal((await house()).expenses[1]!.note, "");
   assert.equal((await house()).bills[0]!.note, "");
 });
 

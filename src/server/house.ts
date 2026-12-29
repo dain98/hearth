@@ -127,8 +127,8 @@ export function saveExpense(db: Db, e: ExpenseInput, id?: number) {
     id = db.run("INSERT INTO expenses (description, note, amount, payer_id, date, is_payment, entry) VALUES (?, ?, ?, ?, ?, ?, (SELECT ledger FROM house))",
       e.description, e.note ?? "", e.amount, e.payerId, e.date, e.isPayment ? 1 : 0).id;
   } else {
-    db.run("UPDATE expenses SET description = ?, note = ?, amount = ?, payer_id = ?, date = ? WHERE id = ?",
-      e.description, e.note ?? "", e.amount, e.payerId, e.date, id);
+    db.run("UPDATE expenses SET description = ?, note = COALESCE(?, note), amount = ?, payer_id = ?, date = ? WHERE id = ?",
+      e.description, e.note ?? null, e.amount, e.payerId, e.date, id);
     db.run("DELETE FROM shares WHERE expense_id = ?", id);
   }
   for (const s of e.shares) if (s.amount) db.run("INSERT INTO shares VALUES (?, ?, ?)", id, s.memberId, s.amount);
