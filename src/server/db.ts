@@ -109,6 +109,8 @@ export const migrations = [
   UPDATE expenses SET entry = id;
   UPDATE house SET ledger = (SELECT COALESCE(MAX(id), 0) FROM expenses);
   `,
+  // Null when the bill is split equally.
+  "ALTER TABLE bill_members ADD COLUMN amount INTEGER",
 ];
 
 export class Db {

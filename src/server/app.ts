@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { tooAlike, tooDark } from "../shared/colors.ts";
 import { daysBetween, firstMonthly } from "../shared/dates.ts";
-import { currencyDigits, splitEqually } from "../shared/money.ts";
+import { currencyDigits, shareOut, splitEqually, type Split } from "../shared/money.ts";
 import { modelAddress } from "../shared/vision.ts";
 import { turnInReturn, type Invite, type Session } from "../shared/types.ts";
 import { checkPassword, createInvite, createSession, hashPassword, hashToken, SESSION_DAYS } from "./auth.ts";
@@ -62,13 +62,13 @@ const schedule = z.discriminatedUnion("kind", [
 ]);
 const choreInput = z.object({ name: text("The chore's name", 40), schedule, turnBy: z.enum(["time", "period"]), rotation: ids, startOn: date.optional() });
 const turnInput = z.union([z.object({ done: z.boolean() }), z.object({ memberId: id, swap: z.boolean().default(false) })]);
+const split = z.union([z.object({ equally: ids }), z.object({ exactly: z.array(z.object({ memberId: id, amount: z.int().min(0) })).min(1) })]);
 const expenseInput = z.object({
-  description: text("The description"), amount, payerId: id, date, receipt: photo(5_500_000),
-  split: z.union([z.object({ equally: ids }), z.object({ exactly: z.array(z.object({ memberId: id, amount: z.int().min(0) })).min(1) })]),
+  description: text("The description"), amount, payerId: id, date, receipt: photo(5_500_000), split,
 });
 /** `after` is the ledger number on the sender's screen when they started. */
 const paymentInput = z.object({ from: id, to: id, amount, after: id });
-const billInput = z.object({ description: text("The description"), amount, payerId: id, day: z.int().min(1).max(31), memberIds: ids });
+const billInput = z.object({ description: text("The description"), amount, payerId: id, day: z.int().min(1).max(31), split });
 const MAX_DAYS = 730;
 const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(MAX_DAYS, "Enter two years or less.") });
 const boughtInput = z.object({ amount: amount.nullable() });
@@ -320,6 +320,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
       if (house.balances(db).get(leavingId)) throw fail(409, `Settle up with ${name} first, under Money.`);
       const bill = db.get<{ description: string }>("SELECT description FROM bills WHERE payer_id = ?", leavingId);
       if (bill) throw fail(409, `${name} pays the ${bill.description} bill. Choose another payer first, under Money.`);
+      const shared = db.get<{ description: string }>("SELECT description FROM bills b JOIN bill_members s ON s.bill_id = b.id WHERE s.member_id = ? AND s.amount < b.amount", leavingId);
+      if (shared) throw fail(409, `${name} has a set share of the ${shared.description} bill. Split it without them first, under Money.`);
       db.run("UPDATE members SET active = 0, ntfy_topic = NULL, avatar = NULL, paypal = NULL, venmo = NULL, zelle = NULL WHERE id = ?", leavingId);
       db.run("DELETE FROM sessions WHERE member_id = ?", leavingId);
       db.run("DELETE FROM invites WHERE member_id = ?", leavingId);
@@ -369,11 +371,15 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     return state(c);
   });
 
+  const readShares = (split: Split, amount: number, payerId: number) => {
+    const shares = shareOut(split, amount, payerId);
+    if (new Set(shares.map((s) => s.memberId)).size !== shares.length) throw fail(400, "Each housemate can be listed once.");
+    if (shares.reduce((t, s) => t + s.amount, 0) !== amount) throw fail(400, "The shares don't add up to the total.");
+    return shares;
+  };
   const readExpense = async (c: Context) => {
     const { split, receipt: photo, ...e } = await read(c, expenseInput);
-    const shares = "equally" in split ? splitEqually(e.amount, split.equally, e.payerId) : split.exactly;
-    if (new Set(shares.map((s) => s.memberId)).size !== shares.length) throw fail(400, "Each housemate can be listed once.");
-    if (shares.reduce((t, s) => t + s.amount, 0) !== e.amount) throw fail(400, "The shares don't add up to the total.");
+    const shares = readShares(split, e.amount, e.payerId);
     needKnown([e.payerId, ...shares.map((s) => s.memberId)]);
     return { expense: { ...e, shares }, photo };
   };
@@ -425,22 +431,26 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
     return state(c);
   });
 
-  const setBillMembers = (billId: number, memberIds: number[]) => {
+  const readBill = async (c: Context) => {
+    const b = await read(c, billInput);
+    needActive([b.payerId, ...readShares(b.split, b.amount, b.payerId).map((s) => s.memberId)]);
+    return b;
+  };
+  const setBillSplit = (billId: number, split: Split) => {
     db.run("DELETE FROM bill_members WHERE bill_id = ?", billId);
-    for (const m of memberIds) db.run("INSERT INTO bill_members VALUES (?, ?)", billId, m);
+    const shares = "equally" in split ? split.equally.map((memberId) => ({ memberId, amount: null })) : split.exactly.filter((s) => s.amount);
+    for (const s of shares) db.run("INSERT INTO bill_members (bill_id, member_id, amount) VALUES (?, ?, ?)", billId, s.memberId, s.amount);
   };
   app.post("/api/bills", async (c) => {
-    const b = await read(c, billInput);
-    needActive([b.payerId, ...b.memberIds]);
+    const b = await readBill(c);
     db.tx(() => {
       const { id: billId } = db.run("INSERT INTO bills (description, amount, payer_id, day, next_on) VALUES (?, ?, ?, ?, ?)", b.description, b.amount, b.payerId, b.day, firstMonthly(now(), b.day));
-      setBillMembers(billId, b.memberIds);
+      setBillSplit(billId, b.split);
     });
     return state(c);
   });
   app.put("/api/bills/:id", async (c) => {
-    const b = await read(c, billInput);
-    needActive([b.payerId, ...b.memberIds]);
+    const b = await readBill(c);
     house.postBills(db, now());
     db.tx(() => {
       const old = db.get<{ day: number; next_on: string }>("SELECT day, next_on FROM bills WHERE id = ?", param(c));
@@ -448,7 +458,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
       // Move within the month already scheduled, so a month is never charged twice.
       const nextOn = old!.day === b.day ? old!.next_on : firstMonthly(`${old!.next_on.slice(0, 7)}-01`, b.day);
       db.run("UPDATE bills SET description = ?, amount = ?, payer_id = ?, day = ?, next_on = ? WHERE id = ?", b.description, b.amount, b.payerId, b.day, nextOn, param(c));
-      setBillMembers(param(c), b.memberIds);
+      setBillSplit(param(c), b.split);
     });
     return state(c);
   });

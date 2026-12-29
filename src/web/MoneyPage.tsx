@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { splitEqually } from "../shared/money.ts";
+import { shareOut, splitEqually, type Share, type Split } from "../shared/money.ts";
 import { payOptions } from "../shared/pay.ts";
 import { readReceiptText, type ReceiptFacts } from "../shared/receipt.ts";
 import type { Bill, Expense } from "../shared/types.ts";
@@ -163,6 +163,44 @@ function PaymentDialog({ payment, onClose }: { payment: Expense; onClose: () => 
   );
 }
 
+/** The "How is it split?" part of a form, starting from the shares it already has. */
+function useSplit(amount: string, shares: Share[] | undefined, startExact: boolean, include: number[] = []) {
+  const { house } = useHouse();
+  const { currency } = house;
+  const [exact, setExact] = useState(startExact);
+  const [equally, setEqually] = useState(shares?.map((s) => s.memberId) ?? everyone(house));
+  const [exactly, setExactly] = useState<Record<number, string>>(
+    () => Object.fromEntries(shares?.map((s) => [s.memberId, moneyInput(s.amount, currency)]) ?? []),
+  );
+  const people = house.members.filter((m) => m.active || include.includes(m.id));
+  const left = parseMoney(amount, currency) - people.reduce((t, m) => t + (exactly[m.id]?.trim() ? parseMoney(exactly[m.id]!, currency) : 0), 0);
+  const read = (): Split => {
+    if (!exact) return { equally };
+    const entered = people.filter((m) => exactly[m.id]?.trim()).map((m) => ({ memberId: m.id, amount: readMoney(exactly[m.id]!, currency) }));
+    if (!entered.length) throw new Error("Enter at least one person's share.");
+    return { exactly: entered };
+  };
+  const fields = (
+    <>
+      <Field label="How is it split?">
+        <select value={exact ? "exact" : "equal"} onChange={(e) => setExact(e.target.value === "exact")}>
+          <option value="equal">Equally</option>
+          <option value="exact">By exact amounts</option>
+        </select>
+      </Field>
+      {!exact ? <MemberChecks legend="Between" value={equally} onChange={setEqually} include={include} /> : (
+        <>
+          <div className="shares">
+            {people.map((m) => <MoneyField key={m.id} label={m.name} required={false} value={exactly[m.id] ?? ""} onChange={(v) => setExactly({ ...exactly, [m.id]: v })} />)}
+          </div>
+          {!Number.isNaN(left) && left !== 0 && <p role="status">{left > 0 ? `${money(left, currency)} still to share out.` : `The shares are ${money(-left, currency)} over the total.`}</p>}
+        </>
+      )}
+    </>
+  );
+  return { read, fields };
+}
+
 function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; photo?: File; onClose: () => void }) {
   const { house, act } = useHouse();
   const sharers = expense?.shares.map((s) => s.memberId) ?? everyone(house);
@@ -173,11 +211,6 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
   const [amount, setAmount] = useState(expense ? moneyInput(expense.amount, currency) : "");
   const [date, setDate] = useState(expense?.date ?? house.today);
   const [payerId, setPayerId] = useState(expense?.payerId ?? house.me.id);
-  const [exact, setExact] = useState(!isEqual);
-  const [equally, setEqually] = useState(sharers);
-  const [exactly, setExactly] = useState<Record<number, string>>(
-    () => Object.fromEntries(expense?.shares.map((s) => [s.memberId, moneyInput(s.amount, currency)]) ?? []),
-  );
   /** Base64 for a new photo, null once removed, undefined while unchanged. */
   const [receipt, setReceipt] = useState<string | null | undefined>();
   const [found, setFound] = useState("");
@@ -205,18 +238,13 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
   });
 
   const involved = expense ? [expense.payerId, ...sharers] : [];
-  const people = house.members.filter((m) => m.active || involved.includes(m.id));
-  const left = parseMoney(amount, currency) - people.reduce((t, m) => t + (exactly[m.id]?.trim() ? parseMoney(exactly[m.id]!, currency) : 0), 0);
+  const split = useSplit(amount, expense?.shares, !isEqual, involved);
   const image = receipt ? `data:image/jpeg;base64,${receipt}` : receipt === undefined && expense?.hasReceipt ? `/api/expenses/${expense.id}/receipt` : null;
 
   return (
     <Dialog title={expense ? "Edit expense" : "Add expense"} onClose={onClose}>
       <form onSubmit={onSubmit(async () => {
-        const split = exact
-          ? { exactly: people.filter((m) => exactly[m.id]?.trim()).map((m) => ({ memberId: m.id, amount: readMoney(exactly[m.id]!, currency) })) }
-          : { equally };
-        if (exact && !split.exactly!.length) throw new Error("Enter at least one person's share.");
-        await act(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { description, amount: readMoney(amount, currency), date, payerId, split, receipt });
+        await act(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { description, amount: readMoney(amount, currency), date, payerId, split: split.read(), receipt });
         onClose();
       })}>
         <div className="receipt">
@@ -235,20 +263,7 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
           <Field label="Date"><input type="date" required value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         </div>
         <MemberSelect label="Who paid?" value={payerId} onChange={setPayerId} include={involved} />
-        <Field label="How is it split?">
-          <select value={exact ? "exact" : "equal"} onChange={(e) => setExact(e.target.value === "exact")}>
-            <option value="equal">Equally</option>
-            <option value="exact">By exact amounts</option>
-          </select>
-        </Field>
-        {!exact ? <MemberChecks legend="Between" value={equally} onChange={setEqually} include={involved} /> : (
-          <>
-            <div className="shares">
-              {people.map((m) => <MoneyField key={m.id} label={m.name} required={false} value={exactly[m.id] ?? ""} onChange={(v) => setExactly({ ...exactly, [m.id]: v })} />)}
-            </div>
-            {!Number.isNaN(left) && left !== 0 && <p role="status">{left > 0 ? `${money(left, currency)} still to share out.` : `The shares are ${money(-left, currency)} over the total.`}</p>}
-          </>
-        )}
+        {split.fields}
         <ErrorNote>{error}</ErrorNote>
         <button disabled={busy || scan.busy}>{expense ? "Save expense" : "Add expense"}</button>
       </form>
@@ -263,12 +278,12 @@ function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void 
   const [amount, setAmount] = useState(bill ? moneyInput(bill.amount, house.currency) : "");
   const [day, setDay] = useState(bill?.day ?? 1);
   const [payerId, setPayerId] = useState(bill?.payerId ?? house.me.id);
-  const [memberIds, setMemberIds] = useState(bill?.memberIds ?? everyone(house));
+  const split = useSplit(amount, bill ? shareOut(bill.split, bill.amount, bill.payerId) : undefined, !!bill && "exactly" in bill.split);
   const { busy, error, onSubmit } = useTask();
   return (
     <Dialog title={bill ? "Edit monthly bill" : "Add monthly bill"} onClose={onClose}>
       <form onSubmit={onSubmit(async () => {
-        await act(bill ? "PUT" : "POST", bill ? `/bills/${bill.id}` : "/bills", { description, amount: readMoney(amount, house.currency), day, payerId, memberIds });
+        await act(bill ? "PUT" : "POST", bill ? `/bills/${bill.id}` : "/bills", { description, amount: readMoney(amount, house.currency), day, payerId, split: split.read() });
         onClose();
       })}>
         <Field label="Bill"><input required maxLength={80} placeholder="Broadband" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
@@ -280,7 +295,7 @@ function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void 
         </div>
         {day > 28 && <p>In shorter months it's added on the last day.</p>}
         <MemberSelect label="Who pays it?" value={payerId} onChange={setPayerId} />
-        <MemberChecks legend="Split equally between" value={memberIds} onChange={setMemberIds} />
+        {split.fields}
         <ErrorNote>{error}</ErrorNote>
         <button disabled={busy}>{bill ? "Save bill" : "Add bill"}</button>
       </form>

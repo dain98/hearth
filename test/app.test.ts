@@ -230,7 +230,7 @@ test("exact shares must add up", async () => {
 
 test("bills catch up on missed months once each, and moving the day never double-charges", async () => {
   const { priya, on, house } = await household();
-  const bill = { description: "Rent", amount: 90000, payerId: 1, day: 31, memberIds: [1, 2] };
+  const bill = { description: "Rent", amount: 90000, payerId: 1, day: 31, split: { equally: [1, 2] } };
   await priya("POST", "/bills", bill);
   on("2027-03-01");
   const dates = async () => (await house()).expenses.map((e) => e.date);
@@ -238,6 +238,30 @@ test("bills catch up on missed months once each, and moving the day never double
   await priya("PUT", "/bills/1", { ...bill, day: 15 });
   assert.equal((await house()).bills[0]!.nextOn, "2027-03-15");
   assert.equal((await dates()).length, 3);
+});
+
+test("a bill keeps its exact shares every month, until they're changed or someone leaves", async () => {
+  const { priya, on, house } = await household();
+  const share = (one: number, two: number) => ({ exactly: [{ memberId: 1, amount: one }, { memberId: 2, amount: two }] });
+  const bill = { description: "Rent", amount: 90000, payerId: 1, day: 5, split: share(55000, 35000) };
+  assert.equal((await priya("POST", "/bills", { ...bill, split: share(55000, 34999) })).status, 400);
+  assert.equal((await priya("POST", "/bills", bill)).status, 200);
+  assert.deepEqual((await house()).bills[0]!.split, bill.split);
+  on("2027-02-10");
+  let h = await house();
+  assert.deepEqual(h.expenses.map((e) => e.shares), [bill.split.exactly, bill.split.exactly]);
+  assert.deepEqual(h.transfers, [{ from: 2, to: 1, amount: 70000 }]);
+
+  assert.equal((await priya("PUT", "/bills/1", { ...bill, amount: 95000 })).status, 400);
+  for (const e of h.expenses) await priya("DELETE", `/expenses/${e.id}`);
+  const left = await priya("DELETE", "/members/2");
+  assert.deepEqual([left.status, left.data.error], [409, "Theo has a set share of the Rent bill. Split it without them first, under Money."]);
+  assert.equal((await priya("PUT", "/bills/1", { ...bill, split: share(90000, 0) })).status, 200);
+  h = await house();
+  assert.deepEqual(h.bills[0]!.split, { exactly: [{ memberId: 1, amount: 90000 }] });
+  assert.equal(h.expenses.length, 0);
+  await priya("PUT", "/bills/1", { ...bill, split: { equally: [1, 2] } });
+  assert.deepEqual((await house()).bills[0]!.split, { equally: [1, 2] });
 });
 
 test("supplies learn from running out, and buying splits the cost", async () => {
@@ -476,7 +500,7 @@ test("Ollama is asked what its models can do, one by one if its list doesn't say
 test("removing a housemate or a bill on the day it's due still adds that day's bill", async () => {
   for (const [path, status] of [["/members/2", 409], ["/bills/1", 200]] as const) {
     const { priya, on, house } = await household();
-    await priya("POST", "/bills", { description: "Rent", amount: 1000, payerId: 1, day: 5, memberIds: [1, 2] });
+    await priya("POST", "/bills", { description: "Rent", amount: 1000, payerId: 1, day: 5, split: { equally: [1, 2] } });
     on("2027-01-05");
     assert.equal((await priya("DELETE", path)).status, status);
     assert.deepEqual((await house()).expenses.map((e) => e.date), ["2027-01-05"]);

@@ -10,6 +10,10 @@ export function splitEqually(amount: number, memberIds: number[], payerId: numbe
   return ids.map((memberId, i) => ({ memberId, amount: base + (i < odd ? 1 : 0) }));
 }
 
+export type Split = { equally: number[] } | { exactly: Share[] };
+export const shareOut = (split: Split, amount: number, payerId: number) =>
+  "equally" in split ? splitEqually(amount, split.equally, payerId) : split.exactly;
+
 /** Turns balances (positive: is owed) into at most n-1 payments. */
 export function settle(balances: Map<number, number>): Transfer[] {
   const owed = [...balances].filter(([, b]) => b > 0);
