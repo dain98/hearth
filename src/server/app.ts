@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -18,7 +19,7 @@ import { listModels, readReceipt } from "./vision.ts";
 type Env = { Variables: { me: number } };
 type MemberRow = { id: number; name: string; password_hash: string; is_host: number };
 
-const fail = (status: 400 | 401 | 403 | 404 | 409 | 415 | 429 | 502, message: string) => new HTTPException(status, { message });
+const fail = (status: 400 | 401 | 403 | 404 | 409 | 415 | 429 | 502 | 503, message: string) => new HTTPException(status, { message });
 
 const text = (label: string, max = 80) => z.string().trim().min(1, `${label} is empty.`).max(max, `${label} is too long.`);
 const password = z.string().min(8, "Use a password of at least 8 characters.").max(200, "That password is too long.");
@@ -92,10 +93,19 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
   /** Allows ten tries in 15 minutes. Counted before the check, so parallel guesses can't slip past the limit. */
   const countTry = (key: string, message: string) => {
     const time = clock().getTime();
-    for (const [k, f] of failures) if (f.until < time) failures.delete(k);
+    // The oldest come first, so this can stop at the first one still running.
+    for (const [k, f] of failures) {
+      if (f.until >= time) break;
+      failures.delete(k);
+    }
     const past = failures.get(key) ?? { count: 0, until: time + 15 * 60_000 };
     if (past.count >= 10) throw fail(429, message);
     failures.set(key, { ...past, count: past.count + 1 });
+  };
+  /** Takes back a try that turned out right. Earlier wrong ones still count. */
+  const uncountTry = (key: string) => {
+    const past = failures.get(key);
+    if (past) past.count--;
   };
   const read = async <T extends z.ZodType>(c: Context, schema: T): Promise<z.output<T>> => {
     const parsed = schema.safeParse(await c.req.json().catch(() => null));
@@ -140,6 +150,14 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     return c.json({ error: "Something broke on the server. Its log has the details." }, 500);
   });
 
+  // No Strict-Transport-Security: it covers every port on a hostname, and could cut off other things served there over HTTP.
+  // The receipt reader is WebAssembly, and photos are shown from data: addresses.
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("content-security-policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    c.header("x-content-type-options", "nosniff");
+  });
+
   // Other sites can't send JSON here without a CORS preflight, which is never granted.
   app.use("/api/*", bodyLimit({ maxSize: 6 * 1024 * 1024, onError: () => { throw fail(400, "That's too large to send."); } }), async (c, next) => {
     if (c.req.method !== "GET" && !c.req.header("content-type")?.startsWith("application/json")) throw fail(415, "Send JSON.");
@@ -158,13 +176,15 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
 
   app.post("/api/setup", async (c) => {
     const input = await read(c, setupInput);
+    const needNoHouse = () => { if (house.houseRow(db)) throw fail(409, "This house is already set up. Sign in instead."); };
+    needNoHouse();
     if (setupCode) {
       countTry("setup code", "Too many tries. Wait 15 minutes.");
       if (hashToken(input.code) !== hashToken(setupCode)) throw fail(403, "That setup code isn't right.");
     }
     const hash = await hashPassword(input.password);
     const memberId = db.tx(() => {
-      if (house.houseRow(db)) throw fail(409, "This house is already set up. Sign in instead.");
+      needNoHouse();
       db.run("INSERT INTO house (id, name, currency, timezone, reminder_hour) VALUES (1, ?, ?, ?, 18)", input.houseName, input.currency, input.timezone);
       return db.run("INSERT INTO members (name, color, password_hash, is_host) VALUES (?, ?, ?, 1)", input.name, input.color, hash).id;
     });
@@ -172,18 +192,32 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     return c.json({});
   });
 
+  // Checking a password is slow on purpose. One at a time, with a short line, a flood of made-up names
+  // can't tie up the server or fill the list of tries, and sign-in works again as soon as it stops.
+  let line: Promise<unknown> = Promise.resolve();
+  let waiting = 0;
+  const inLine = async <T>(work: () => Promise<T>) => {
+    if (waiting >= 20) throw fail(503, "Hearth is busy. Try again in a moment.");
+    waiting++;
+    const turn = line.then(work).finally(() => { waiting--; });
+    line = turn.catch(() => {});
+    return turn;
+  };
+  const nobody = hashPassword(randomUUID());
   app.post("/api/login", async (c) => {
     const input = await read(c, loginInput);
-    const wrong = () => fail(401, "That name and password don't match.");
-    const m = db.get<MemberRow>("SELECT * FROM members WHERE active AND name = ?", input.name);
-    if (!m) throw wrong();
-    // Counting by housemate, not by what was typed, keeps this list small whatever strangers send.
-    const key = `housemate ${m.id}`;
-    countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
-    if (!(await checkPassword(input.password, m.password_hash))) throw wrong();
-    failures.delete(key);
-    signIn(c, m.id);
-    return c.json({});
+    // Names nobody has are counted and checked like real ones, so an answer never tells a stranger who lives here.
+    // Hashed, so an enormous name takes no more room than a short one. Only A to Z ignore case, as in the database.
+    const key = `sign-in ${hashToken(input.name.replace(/[A-Z]/g, (l) => l.toLowerCase()))}`;
+    return inLine(async () => {
+      countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
+      const m = db.get<MemberRow>("SELECT * FROM members WHERE active AND name = ?", input.name);
+      const right = await checkPassword(input.password, m?.password_hash ?? await nobody);
+      if (!m || !right) throw fail(401, "That name and password don't match.");
+      uncountTry(key);
+      signIn(c, m.id);
+      return c.json({});
+    });
   });
 
   const invite = (c: Context) => {
@@ -291,7 +325,10 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     const me = member(c.get("me"))!;
     let hash = me.password_hash;
     if (input.newPassword) {
+      const key = `new password ${me.id}`;
+      countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
       if (!(await checkPassword(input.currentPassword ?? "", hash))) throw fail(400, "Your current password doesn't match.");
+      uncountTry(key);
       hash = await hashPassword(input.newPassword);
     }
     db.tx(() => {

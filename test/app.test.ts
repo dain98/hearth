@@ -135,6 +135,7 @@ test("with a setup code, only someone who has it can claim the house, and guessi
   assert.equal(await claim(h), 403);
   assert.equal(await claim(h, "guess"), 403);
   assert.equal(await claim(h, " open-sesame "), 200);
+  assert.deepEqual([await claim(h, "guess"), await claim(h, "open-sesame")], [409, 409]);
   const other = start("open-sesame");
   for (let i = 0; i < 10; i++) assert.equal(await claim(other, `guess${i}`), 403);
   assert.equal(await claim(other, "open-sesame"), 429);
@@ -446,6 +447,53 @@ test("password guessing is cut off", async () => {
   assert.equal((await guess("POST", "/login", { name: "Priya", password: "password1" })).status, 200);
 });
 
+test("signing in answers the same for names nobody has", async () => {
+  const { client } = await household();
+  const answers = async (name: string) => {
+    const all = [];
+    for (let i = 0; i < 12; i++) all.push(await client()("POST", "/login", { name: i % 2 ? name : name.toUpperCase(), password: "wrong" }));
+    return all;
+  };
+  const real = await answers("Priya");
+  assert.deepEqual(real.map((r) => r.status), [...Array(10).fill(401), 429, 429]);
+  assert.deepEqual(await answers("Stranger"), real);
+});
+
+test("wrong tries at one name don't count against a housemate whose name differs only by É and é", async () => {
+  const { client, theo, join } = await household();
+  assert.equal((await join(client(), "Éva", "#7dbbf2")).status, 200);
+  assert.equal((await join(theo, "éva", "#f19cc3")).status, 200);
+  for (let i = 0; i < 11; i++) await client()("POST", "/login", { name: "Éva", password: "wrong" });
+  assert.equal((await client()("POST", "/login", { name: "Éva", password: "password2" })).status, 429);
+  assert.equal((await client()("POST", "/login", { name: "éva", password: "password2" })).status, 200);
+});
+
+test("a flood of made-up names is turned away, and sign-in works again once it stops", async () => {
+  const { client } = await household();
+  const flood = await Promise.all(Array.from({ length: 60 }, (_, i) => client()("POST", "/login", { name: `Stranger ${i}`, password: "wrong" })));
+  assert.deepEqual([...new Set(flood.map((r) => r.status))].sort(), [401, 503]);
+  assert.equal((await client()("POST", "/login", { name: "Priya", password: "password1" })).status, 200);
+});
+
+test("a right password doesn't wipe out earlier wrong ones", async () => {
+  const { client } = await household();
+  const login = async (password: string) => (await client()("POST", "/login", { name: "Priya", password })).status;
+  for (let i = 0; i < 9; i++) assert.equal(await login("wrong"), 401);
+  assert.deepEqual([await login("password1"), await login("password1"), await login("wrong"), await login("password1")], [200, 200, 401, 429]);
+});
+
+test("someone holding a signed-in device can't keep guessing its password", async () => {
+  const { priya, theo, on } = await household();
+  const change = async (as: typeof priya, color: string, currentPassword?: string) =>
+    (await as("PUT", "/me", { color, ntfyTopic: "", paypal: "", venmo: "", zelle: "", ...(currentPassword && { currentPassword, newPassword: "brand-new-one" }) })).status;
+  for (let i = 0; i < 10; i++) assert.equal(await change(priya, "#edbd45", "wrong"), 400);
+  assert.equal(await change(priya, "#edbd45", "password1"), 429);
+  assert.equal(await change(priya, "#edbd45"), 200);
+  assert.equal(await change(theo, "#f3776f", "password2"), 200);
+  on("2026-12-29");
+  assert.equal(await change(priya, "#edbd45", "password1"), 200);
+});
+
 test("reminders go once a day, on the due day and the day after, only to whoever's turn it is", async () => {
   const { db, priya, theo } = await household();
   await priya("POST", "/chores", chore());
@@ -704,9 +752,7 @@ test("an item that outlasts its estimate by years can still be edited", async ()
   assert.equal((await priya("PUT", "/supplies/1", { name: "Bulbs", lastsDays })).status, 200);
 });
 
-test("signing in with an unknown or enormous name leaves nothing behind", async () => {
+test("signing in with an enormous name is refused like any other", async () => {
   const { client } = await household();
-  const guess = client();
-  for (let i = 0; i < 12; i++) assert.equal((await guess("POST", "/login", { name: "Nobody", password: "wrong" })).status, 401);
-  assert.equal((await guess("POST", "/login", { name: "x".repeat(100_000), password: "wrong" })).status, 401);
+  assert.equal((await client()("POST", "/login", { name: "x".repeat(100_000), password: "wrong" })).status, 401);
 });
