@@ -60,6 +60,16 @@ form > button { width: auto; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .error { border-left: 5px solid var(--linen); padding: 4px 0 4px 14px; font-weight: 600; }
 
+/* On an iPhone's home screen, iOS colours the status bar from something solid and fixed at the top, more than 10px
+   high. Without that it's white, or blurs the page. The inset only matters for icons added while Hearth drew behind it. */
+.status-strip { display: none; }
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    .status-strip { display: block; position: fixed; z-index: 2; inset: 0 0 auto; height: calc(12px + env(safe-area-inset-top)); background: var(--cloth); }
+    body { padding-top: calc(12px + env(safe-area-inset-top)); }
+  }
+}
+
 /* One thread per housemate along the top edge of every page. */
 .selvedge { display: flex; height: 7px; }
 .selvedge i { flex: 1; background: var(--t); }
@@ -304,7 +314,9 @@ input:disabled { opacity: .6; cursor: default; }
   .cloth tbody th button { font-size: 1.125rem; }
   .cloth td { height: auto; background: none; }
   .cloth td:has(.many, .turns.pair) { grid-column: 1 / -1; }
-  .turns, .cell { height: 62px; }
+  .turns, .cell { height: 68px; }
+  .cell { padding: 5px; }
+  .cell .when { top: 5px; right: 5px; }
   .many, .many .cell { height: 66px; }
   .many .cell :is(.avatar, .check) { margin: auto; }
   .many .cell .avatar { width: 28px; height: 28px; }

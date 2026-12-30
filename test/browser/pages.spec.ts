@@ -23,6 +23,10 @@ for (const [size, viewport] of [["computer", { width: 1280, height: 900 }], ["ph
     for (const path of ["/", "/money", "/supplies", "/notes", "/house"]) {
       await page.goto(path);
       await expect(page.getByRole("navigation")).toBeVisible();
+      expect.soft(await page.locator(".turns:not(.many) .cell:visible").evaluateAll((cells) => cells.filter((c) => {
+        const [when, who] = [".when", ".who"].map((s) => c.querySelector(s)!.getBoundingClientRect());
+        return when!.bottom > who!.top && when!.left < who!.right;
+      }).length), `${path} has a date over a name`).toBe(0);
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${path} scrolls sideways`).toBeLessThanOrEqual(0);
       expect.soft(await problems(page), path).toEqual([]);
     }
