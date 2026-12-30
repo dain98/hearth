@@ -88,13 +88,17 @@ function App() {
     e.preventDefault();
     go(to);
   };
+  const waiting: Record<string, string | false> = {
+    "/money": house.transfers.some((t) => t.from === house.me.id) && "you owe money",
+    "/supplies": house.supplies.some((s) => s.needed) && "something to buy",
+  };
   return (
     <HouseContext value={{ house, act }}>
       <div className="selvedge" aria-hidden="true">{active(house).map((m) => <i key={m.id} style={thread(m.color)} />)}</div>
       <header className="top">
         <a className="house-name" href="/" onClick={link("/")}>{house.name}</a>
         <nav aria-label="Main">
-          {pages.map((p) => <a key={p.path} href={p.path} onClick={link(p.path)} aria-current={p === current ? "page" : undefined}>{p.name}</a>)}
+          {pages.map((p) => <a key={p.path} href={p.path} onClick={link(p.path)} aria-current={p === current ? "page" : undefined}>{p.name}{waiting[p.path] && <><i className="dot" /><span className="spoken">, {waiting[p.path]}</span></>}</a>)}
         </nav>
       </header>
       {offline && <p className="offline" role="status">{offline} You're seeing the last version that loaded.</p>}

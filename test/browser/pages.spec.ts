@@ -26,14 +26,25 @@ for (const [size, viewport] of [["computer", { width: 1280, height: 900 }], ["ph
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${path} scrolls sideways`).toBeLessThanOrEqual(0);
       expect.soft(await problems(page), path).toEqual([]);
     }
-    for (const [path, button] of [["/", "Add chore"], ["/money", "Add expense"], ["/money", "Add monthly bill"], ["/money", "Record another payment"], ["/supplies", "Add item"], ["/notes", "Add note"], ["/notes", "Edit Wi-Fi"]] as const) {
+    const phone = size === "phone";
+    // On a phone, everything under Money is added from one menu.
+    const openMoney = async (name: string, inMenu: string) => {
+      await page.goto("/money");
+      if (phone) await page.getByRole("button", { name: "Add", exact: true }).click();
+      await page.getByRole("button", { name: phone ? inMenu : name, exact: true }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+    };
+    for (const [name, inMenu] of [["Add expense", "Expense"], ["Add monthly bill", "Monthly bill"], ["Record another payment", "Payment between housemates"]] as const) {
+      await openMoney(name, inMenu);
+      expect.soft(await problems(page), name).toEqual([]);
+    }
+    for (const [path, button] of [["/", "Add chore"], ["/money", "Settle up with Noah"], ["/supplies", "Add item"], ["/supplies", "Edit Toilet roll"], ["/notes", "Add note"], ["/notes", "Edit Wi-Fi"], ["/house", "Allen"], ["/house", "Invite housemate"], ["/house", "You and how you get paid"], ["/house", "House settings"], ["/house", "Receipt scanning"]] as const) {
       await page.goto(path);
       await page.getByRole("button", { name: button }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
       expect.soft(await problems(page), button).toEqual([]);
     }
-    await page.goto("/money");
-    await page.getByRole("button", { name: "Add monthly bill" }).click();
+    await openMoney("Add monthly bill", "Monthly bill");
     await page.getByLabel("How is it split?").selectOption("percent");
     await page.getByLabel("Dain, percent").fill("40");
     await page.getByLabel("Lock Dain").click();

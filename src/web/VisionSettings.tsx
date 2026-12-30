@@ -77,7 +77,6 @@ export function VisionSettings() {
       if (facts.amount !== 1073) throw new Error("Saved, but the model misread a simple test receipt. Try one that's made for images.");
       setResult("Saved. It read a test receipt correctly.");
     })}>
-      <h2>Receipt scanning</h2>
       <Field label="Read receipts with" hint={service === OFF ? "Free and private. Struggles with crumpled or faded receipts." : local ? "Photos stay on your own machine." : "Receipt photos are sent to this service, which may charge for each one."}>
         <select value={service} onChange={(e) => {
           setService(e.target.value);
@@ -121,7 +120,7 @@ export function VisionSettings() {
       )}
       <ErrorNote>{error}</ErrorNote>
       {result && <p role="status">{result}</p>}
-      <button className="quiet" disabled={busy || (service !== OFF && !model)}>{busy ? "Testing…" : service === OFF ? "Save" : "Save and test"}</button>
+      <button disabled={busy || (service !== OFF && !model)}>{busy ? "Testing…" : service === OFF ? "Save" : "Save and test"}</button>
     </form>
   );
 }

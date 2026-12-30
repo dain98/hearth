@@ -13,7 +13,7 @@ test("a new house: set up, add a chore, invite someone, share a cost, sign back 
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Chore", { exact: true }).fill("Bins");
   await dialog.getByRole("button", { name: "Add chore" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Your turn: Bins");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("One chore for you this week");
   await page.getByRole("button", { name: "Mark as done: Bins" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing left for you this week");
 
@@ -27,6 +27,7 @@ test("a new house: set up, add a chore, invite someone, share a cost, sign back 
   await guest.getByRole("button", { name: "Join house" }).click();
   await expect(guest.getByRole("heading", { level: 1 })).toHaveText("Nothing left for you this week");
   await guest.context().close();
+  await page.getByRole("button", { name: "Close" }).click();
 
   await page.goto("/money");
   await page.getByRole("button", { name: "Add expense" }).click();
@@ -34,15 +35,54 @@ test("a new house: set up, add a chore, invite someone, share a cost, sign back 
   await dialog.getByLabel("Amount (USD)").fill("24.50");
   await dialog.getByRole("button", { name: "Add expense" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("You're owed $12.25");
-  await page.getByRole("button", { name: "Mark as paid" }).click();
+  await page.getByRole("button", { name: /Allen pays you/ }).click();
+  await dialog.getByRole("button", { name: "Mark as paid" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Everyone is settled up");
 
   await page.goto("/house");
+  await page.getByRole("button", { name: "You and how you get paid" }).click();
+  await dialog.getByLabel("Your name").fill("allen");
+  await dialog.getByRole("button", { name: "Save your settings" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Someone here already uses that name.");
+  await dialog.getByLabel("Your name").fill("Dainy");
+  await dialog.getByRole("button", { name: "Save your settings" }).click();
+  await expect(dialog.getByRole("button", { name: "Saved" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await page.getByLabel("Your name").fill("dain");
+  await page.getByLabel("Your name").fill("dainy");
   await page.getByLabel("Password").fill("password1");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Chores" })).toBeVisible();
+});
+
+test("on a phone: add from the menu, open a bill from its list, mark something as run out", async ({ page, context }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await fillHouse(context.request);
+  await page.goto("/money");
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Expense" }).click();
+  await dialog.getByLabel("What was it for?").fill("Cake");
+  await dialog.getByLabel("Amount (USD)").fill("9");
+  await dialog.getByRole("button", { name: "Change who shares this" }).click();
+  await dialog.getByRole("checkbox", { name: "Noah" }).uncheck();
+  await dialog.getByRole("button", { name: "Add a note" }).click();
+  await dialog.getByLabel("Note").fill("Chocolate");
+  await dialog.getByRole("button", { name: "Add expense" }).click();
+  await expect(page.getByRole("button", { name: /Cake.*your share \$4\.50/ })).toContainText("Chocolate");
+
+  await page.getByRole("button", { name: /^Monthly bills/ }).click();
+  await dialog.getByRole("button", { name: /^Rent/ }).click();
+  await dialog.getByLabel("Amount (USD)").fill("2500");
+  await dialog.getByRole("button", { name: "Save bill" }).click();
+  await expect(dialog).toHaveCount(1);
+  await expect(dialog).toContainText("$2,500.00");
+
+  await page.goto("/supplies");
+  await page.getByRole("button", { name: "Edit Toilet roll" }).click();
+  await dialog.getByRole("button", { name: "It's run out" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Buy toilet roll");
+  await expect(page.getByRole("link", { name: /^Supplies ?, something to buy$/ })).toBeVisible();
 });
 
 test("people in a chore can be dragged, moved by keyboard and slid away", async ({ page, context }) => {

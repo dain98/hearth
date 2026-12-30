@@ -3,19 +3,23 @@ import { addDays, dateInWeek } from "../shared/dates.ts";
 import { describe, type Schedule, type TurnBy } from "../shared/schedule.ts";
 import { turnInReturn, type Chore, type House, type Turn } from "../shared/types.ts";
 import { useHouse, useTask } from "./api.ts";
-import { active, dayMonth, howSoon, list, memberOf, money, nameOf, weekday, weekdayDate } from "./format.ts";
+import { active, dayMonth, howSoon, memberOf, nameOf, weekday, weekdayDate } from "./format.ts";
 import { Rotation } from "./Rotation.tsx";
 import { needsStart, ScheduleField, startLimits, Upcoming } from "./ScheduleField.tsx";
-import { Avatar, Check, Dialog, ErrorNote, everyone, Field, MemberSelect, Person, Remove, thread } from "./ui.tsx";
+import { AddButton, Avatar, Check, Dialog, ErrorNote, everyone, Field, IconButton, MemberSelect, Person, Remove, thread } from "./ui.tsx";
+
+/** How many of your later turns show before asking for the rest. */
+const SOON = 2;
 
 const columnName = (house: House, i: number) => (i === 0 ? "This week" : i === 1 ? "Next week" : `From ${dayMonth(dateInWeek(house.week + i, 0))}`);
-const dueText = (house: House, t: Turn) => (t.due === house.today ? "due today" : t.due === addDays(house.today, 1) ? "due tomorrow" : t.late ? `was due ${weekday(t.due)}` : `due ${weekday(t.due)}`);
+const dueText = (house: House, t: Turn) => (t.due === house.today ? "Due today" : t.due === addDays(house.today, 1) ? "Due tomorrow" : t.late ? `Was due ${weekday(t.due)}` : `Due ${weekday(t.due)}`);
 
 export function RotaPage() {
   const { house, act } = useHouse();
   const [column, setColumn] = useState(0);
   const [editing, setEditing] = useState<Chore | "new" | null>(null);
   const [opened, setOpened] = useState<{ choreId: number; due: string } | null>(null);
+  const [allLater, setAllLater] = useState(false);
   const { busy, error, run } = useTask();
 
   // My next turn of every chore, soonest first.
@@ -26,11 +30,10 @@ export function RotaPage() {
   const nextMonday = dateInWeek(house.week + 1, 0);
   const mine = upcoming.filter((c) => c.turn.due < nextMonday);
   const later = upcoming.filter((c) => c.turn.due >= nextMonday);
-  const needed = house.supplies.filter((s) => s.needed);
   const headline = !house.chores.length ? "Who does what around here?"
     : !mine.length ? "Nothing left for you this week"
-    : mine.length === 1 ? `Your turn: ${mine[0]!.name}, ${dueText(house, mine[0]!.turn)}`
-    : `Your turn: ${list(mine.map((c) => c.name))}`;
+    : mine.length === 1 ? "One chore for you this week"
+    : `${mine.length} chores for you this week`;
   const chore = opened && house.chores.find((c) => c.id === opened.choreId);
   const turn = chore && [...chore.weeks.flat(), ...chore.later].find((t) => t.due === opened!.due);
 
@@ -44,24 +47,34 @@ export function RotaPage() {
       </div>
 
       {upcoming.length > 0 && (
-        <div className="columns even your-turns" style={thread(memberOf(house, house.me.id).color)}>
-          {[{ title: "This week", items: mine }, { title: "Coming up", items: later }].map(({ title, items }) => items.length > 0 && (
-            <section key={title}>
-              <h2>{title}</h2>
+        <div className="columns even your-turns">
+          {mine.length > 0 && (
+            <section>
+              <h2 className="wide">This week</h2>
               <ul className="rows">
-                {items.map(({ id, name, turn: t }) => (
+                {mine.map(({ id, name, turn: t }) => (
                   <li key={id} className="row">
-                    <span className={`cell ${items === mine ? "now" : "later"} ${t.late ? "late" : ""}`}><span>{dayMonth(t.due)}</span></span>
                     <span>
                       <button className="name" onClick={() => setOpened({ choreId: id, due: t.due })}>{name}</button>
-                      <small>{items === mine ? dueText(house, t) : `${weekday(t.due)}, ${howSoon(house.today, t.due)}`}</small>
+                      <small>{dueText(house, t)}</small>
                     </span>
-                    {items === mine && <button disabled={busy} onClick={() => run(() => act("PUT", `/chores/${id}/turns/${t.due}`, { done: true }))} aria-label={`Mark as done: ${name}`}>Mark as done</button>}
+                    <button disabled={busy} onClick={() => run(() => act("PUT", `/chores/${id}/turns/${t.due}`, { done: true }))} aria-label={`Mark as done: ${name}`}>Done</button>
                   </li>
                 ))}
               </ul>
             </section>
-          ))}
+          )}
+          {later.length > 0 && (
+            <section>
+              <h2>Coming up for you</h2>
+              <ul className="rows">
+                {later.slice(0, allLater ? undefined : SOON).map(({ id, name, turn: t }) => (
+                  <li key={id}><button className="row" onClick={() => setOpened({ choreId: id, due: t.due })}><span>{name}</span><small>{dayMonth(t.due)}, {howSoon(house.today, t.due)}</small></button></li>
+                ))}
+              </ul>
+              {later.length > SOON && <button className="text" onClick={() => setAllLater(!allLater)}>{allLater ? "Show fewer" : `Show all ${later.length}`}</button>}
+            </section>
+          )}
         </div>
       )}
 
@@ -69,12 +82,12 @@ export function RotaPage() {
         <>
           <div className="section-head">
             <h2>Chores</h2>
-            <button className="quiet" onClick={() => setEditing("new")}>Add chore</button>
-          </div>
-          <div className="week-picker">
-            <button className="quiet" disabled={column === 0} onClick={() => setColumn(column - 1)}>Earlier</button>
-            <strong aria-live="polite">{columnName(house, column)}</strong>
-            <button className="quiet" disabled={column === 3} onClick={() => setColumn(column + 1)}>Later</button>
+            <div className="week-picker">
+              <IconButton icon="back" label="Earlier" disabled={column === 0} onClick={() => setColumn(column - 1)} />
+              <strong aria-live="polite">{columnName(house, column)}</strong>
+              <IconButton icon="next" label="Later" disabled={column === 3} onClick={() => setColumn(column + 1)} />
+            </div>
+            <AddButton label="Add chore" onClick={() => setEditing("new")} />
           </div>
           <table className="cloth" data-column={column}>
             <thead><tr><th scope="col">Chore</th>{[0, 1, 2, 3].map((i) => <th key={i} scope="col">{columnName(house, i)}</th>)}</tr></thead>
@@ -99,11 +112,6 @@ export function RotaPage() {
           </table>
         </>
       )}
-
-      <div className="also">
-        {house.transfers.filter((t) => t.from === house.me.id).map((t) => <p key={t.to}>To settle up, you pay {memberOf(house, t.to).name} {money(t.amount, house.currency)}.</p>)}
-        {needed.length > 0 && <p>To buy: {list(needed.map((s) => s.name.toLowerCase()))}.</p>}
-      </div>
 
       {editing && <ChoreDialog chore={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
       {chore && turn && <TurnDialog chore={chore} turn={turn} onClose={() => setOpened(null)} />}
@@ -130,6 +138,7 @@ function TurnDialog({ chore, turn, onClose }: { chore: Chore; turn: Turn; onClos
   const [to, setTo] = useState(active(house).find((m) => m.id !== turn.memberId)?.id ?? turn.memberId);
   const { busy, error, run } = useTask();
   const [swap, setSwap] = useState(false);
+  const [giving, setGiving] = useState(false);
   const giveBack = to === turn.memberId ? undefined : turnInReturn(chore, turn, to);
   const path = `/chores/${chore.id}/turns/${turn.due}`;
   const change = (body: unknown) => run(async () => { await act("PUT", path, body); onClose(); });
@@ -139,7 +148,8 @@ function TurnDialog({ chore, turn, onClose }: { chore: Chore; turn: Turn; onClos
       {turn.open && (
         <button disabled={busy} onClick={() => change({ done: !turn.done })}>{turn.done ? "Mark as not done" : "Mark as done"}</button>
       )}
-      {!turn.done && active(house).length > 1 && (
+      {!turn.done && active(house).length > 1 && !giving && <button className="text" onClick={() => setGiving(true)}>Give this turn to someone else</button>}
+      {giving && (
         <form className="handover" onSubmit={(e) => { e.preventDefault(); void change({ memberId: to, swap: swap && !!giveBack }); }}>
           <MemberSelect label="Give this turn to" value={to} onChange={setTo} />
           {giveBack && (

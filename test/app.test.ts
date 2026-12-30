@@ -465,6 +465,11 @@ test("payment names are tidied, and junk is refused", async () => {
   await priya("PUT", "/me", me);
   const { paypal, venmo, zelle } = (await house()).members[0]!;
   assert.deepEqual([paypal, venmo, zelle], ["PriyaP", "priya-p", "priya@example.com"]);
+  assert.equal((await priya("PUT", "/me", { ...me, name: "THEO" })).status, 409, "names are still unique");
+  assert.equal((await priya("PUT", "/me", { ...me, name: "  " })).status, 400);
+  assert.equal((await priya("PUT", "/me", { ...me, name: "Pri" })).data.members[0].name, "Pri");
+  assert.equal((await priya("PUT", "/me", me)).data.members[0].name, "Pri", "an older tab doesn't send a name");
+  assert.equal((await priya("PUT", "/me", { ...me, name: "PRI" })).data.members[0].name, "PRI", "capitals can change");
   assert.equal((await priya("PUT", "/me", { ...me, paypal: "javascript:alert(1)" })).status, 400);
   assert.equal((await priya("PUT", "/me", { ...me, zelle: "not a phone" })).status, 400);
 });
