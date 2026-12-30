@@ -93,7 +93,11 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
   /** Allows ten tries in 15 minutes. Counted before the check, so parallel guesses can't slip past the limit. */
   const countTry = (key: string, message: string) => {
     const time = clock().getTime();
-    for (const [k, f] of failures) if (f.until < time) failures.delete(k);
+    // The oldest come first, so this can stop at the first one still running.
+    for (const [k, f] of failures) {
+      if (f.until >= time) break;
+      failures.delete(k);
+    }
     const past = failures.get(key) ?? { count: 0, until: time + 15 * 60_000 };
     if (past.count >= 10) throw fail(429, message);
     failures.set(key, { ...past, count: past.count + 1 });
@@ -203,8 +207,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
   app.post("/api/login", async (c) => {
     const input = await read(c, loginInput);
     // Names nobody has are counted and checked like real ones, so an answer never tells a stranger who lives here.
-    // Hashed, so an enormous name takes no more room than a short one.
-    const key = `sign-in ${hashToken(input.name.toLowerCase())}`;
+    // Hashed, so an enormous name takes no more room than a short one. Only A to Z ignore case, as in the database.
+    const key = `sign-in ${hashToken(input.name.replace(/[A-Z]/g, (l) => l.toLowerCase()))}`;
     return inLine(async () => {
       countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
       const m = db.get<MemberRow>("SELECT * FROM members WHERE active AND name = ?", input.name);

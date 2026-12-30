@@ -459,6 +459,15 @@ test("signing in answers the same for names nobody has", async () => {
   assert.deepEqual(await answers("Stranger"), real);
 });
 
+test("wrong tries at one name don't count against a housemate whose name differs only by É and é", async () => {
+  const { client, theo, join } = await household();
+  assert.equal((await join(client(), "Éva", "#7dbbf2")).status, 200);
+  assert.equal((await join(theo, "éva", "#f19cc3")).status, 200);
+  for (let i = 0; i < 11; i++) await client()("POST", "/login", { name: "Éva", password: "wrong" });
+  assert.equal((await client()("POST", "/login", { name: "Éva", password: "password2" })).status, 429);
+  assert.equal((await client()("POST", "/login", { name: "éva", password: "password2" })).status, 200);
+});
+
 test("a flood of made-up names is turned away, and sign-in works again once it stops", async () => {
   const { client } = await household();
   const flood = await Promise.all(Array.from({ length: 60 }, (_, i) => client()("POST", "/login", { name: `Stranger ${i}`, password: "wrong" })));
