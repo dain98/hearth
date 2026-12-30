@@ -39,7 +39,7 @@ export function HousePage() {
               </li>
             ))}
           </ul>
-          <button className="text" disabled={busy} onClick={() => makeLink("/invites", "Send this to your new housemate.")}>Invite housemate</button>
+          {me.isHost && <button className="text" disabled={busy} onClick={() => makeLink("/invites", "Send this to your new housemate.")}>Invite housemate</button>}
         </section>
         <section>
           <h2>Settings</h2>

@@ -430,6 +430,7 @@ test("invites work once; a reset replaces the password and ends old sessions", a
   assert.equal((await client()("POST", invite, sam)).status, 200);
   assert.equal((await client()("POST", invite, { ...sam, name: "Mo", color: "#f19cc3" })).status, 404);
   assert.equal((await theo("POST", "/members/1/reset")).status, 403);
+  assert.equal((await theo("POST", "/invites")).status, 403);
   const reset = (await priya("POST", "/members/2/reset")).data.path.replace("/join", "/invites");
   assert.equal((await client()("POST", reset, { password: "brand-new-one" })).status, 200);
   assert.equal((await theo("GET", "/house")).status, 401);

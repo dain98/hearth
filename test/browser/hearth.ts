@@ -43,9 +43,10 @@ const send = async (request: APIRequestContext, method: string, path: string, da
 export async function fillHouse(request: APIRequestContext) {
   const password = "password1";
   await send(request, "POST", "/setup", { houseName: "Alder Road", currency: "USD", timezone: "UTC", name: "Dain", color: "#edbd45", password });
-  for (const [name, color] of [["Allen", "#f3776f"], ["Noah", "#64c08f"]]) {
-    const { path } = await send(request, "POST", "/invites");
-    await send(request, "POST", path.replace("/join", "/invites"), { name, color, password });
+  // Joining signs in as the new housemate, who can't invite anyone.
+  const links = [await send(request, "POST", "/invites"), await send(request, "POST", "/invites")];
+  for (const [i, [name, color]] of [["Allen", "#f3776f"], ["Noah", "#64c08f"]].entries()) {
+    await send(request, "POST", links[i].path.replace("/join", "/invites"), { name, color, password });
   }
   await send(request, "PUT", "/me", { color: "#64c08f", ntfyTopic: "", paypal: "NoahP", venmo: "noah-p", zelle: "noah@example.com" });
   await send(request, "POST", "/login", { name: "Dain", password });
