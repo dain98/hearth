@@ -18,6 +18,8 @@ To update:
 docker compose pull && docker compose up -d
 ```
 
+There's also an [Android app](https://github.com/dain98/hearth-android), with receipt scanning from the Share menu and its own reminders.
+
 To reach Hearth from outside your network, put it behind a reverse proxy with HTTPS that sends `X-Forwarded-Proto`.
 
 One copy of Hearth is one house. For another, repeat this in a different folder with `HEARTH_PORT` set, and give each house its own hostname: browsers share sign-ins between ports.
@@ -86,3 +88,7 @@ npx playwright install                       # once
 npm run build && npm run test:browser        # Chrome, Firefox and Safari
 docker build -t hearth . && test/container.sh hearth
 ```
+
+## License
+
+[MIT](LICENSE). The typeface, Zilla Slab, has [its own license](src/web/fonts/LICENSE).

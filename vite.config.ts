@@ -24,6 +24,6 @@ export default defineConfig({
   plugins: [react(), receiptLanguages()],
   // Found up front so that the first scan in development doesn't reload the page.
   optimizeDeps: { include: ["tesseract.js"] },
-  build: { outDir: "../../dist/web", emptyOutDir: true },
+  build: { outDir: "../../dist/web", emptyOutDir: true, license: { fileName: "licenses.md" } },
   server: { proxy: { "/api/": "http://localhost:4870" } },
 });
