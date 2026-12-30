@@ -182,6 +182,8 @@ test("settling up records the amount that was shown, even if more is owed by the
   await fillHouse(context.request);
   await page.goto("/money");
   await page.getByRole("button", { name: "Settle up with Noah" }).click();
+  const payPal = page.getByRole("link", { name: "Pay Noah with PayPal" });
+  await expect(payPal).toBeVisible();
   const { today } = await (await context.request.get("/api/house")).json();
   await context.request.post("/api/expenses", { data: { description: "Lamp", amount: 3000, payerId: 3, date: today, split: { equally: [1, 2, 3] } } });
   const refreshed = page.waitForResponse("**/api/house");
@@ -190,6 +192,8 @@ test("settling up records the amount that was shown, even if more is owed by the
   const heading = page.getByRole("heading", { level: 1, includeHidden: true });
   await expect(heading).toHaveText("You owe $31.81");
   await expect(page.getByRole("dialog").getByRole("heading")).toHaveText("You pay Noah $21.81");
+  await expect(page.getByRole("dialog").getByRole("status")).toContainText("This has changed since you opened it.");
+  await expect(payPal).toBeHidden();
   await page.getByRole("button", { name: "Mark as paid" }).click();
   await expect(heading).toHaveText("You owe $10.00");
 });

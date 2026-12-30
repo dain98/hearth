@@ -147,7 +147,8 @@ function SettleDialog({ transfer: t, onClose }: { transfer: Settling; onClose: (
   const [zelle, setZelle] = useState(false);
   const payee = memberOf(house, t.to);
   const mine = t.from === house.me.id;
-  const options = mine ? payOptions(payee, t.amount, house.currency, "Settling up on Hearth") : [];
+  const current = house.transfers.some((x) => x.from === t.from && x.to === t.to && x.amount === t.amount);
+  const options = mine && current ? payOptions(payee, t.amount, house.currency, "Settling up on Hearth") : [];
   return (
     <Dialog title={`${whoPays(house, t)} ${money(t.amount, house.currency)}`} onClose={onClose}>
       {options.length > 0 && (
@@ -157,14 +158,15 @@ function SettleDialog({ transfer: t, onClose }: { transfer: Settling; onClose: (
             : <button key={o.service} aria-label={`Pay ${payee.name} with ${o.service}`} aria-expanded={zelle} onClick={() => setZelle(!zelle)}>{o.service}</button>)}
         </div>
       )}
-      {zelle && payee.zelle && (
+      {!current && <p role="status">This has changed since you opened it. Only mark it as paid if {money(t.amount, house.currency)} was already sent.</p>}
+      {zelle && current && payee.zelle && (
         <>
           <p>Zelle only works inside your bank's app, so it can't be opened from here. Send this amount to this person there:</p>
           <CopyField label="Amount" value={moneyInput(t.amount, "USD")} />
           <CopyField label="Zelle email or phone" value={payee.zelle} />
         </>
       )}
-      {mine && !(payee.paypal || payee.venmo || payee.zelle) && <small>{payee.name} hasn't added PayPal, Venmo or Zelle yet.</small>}
+      {mine && current && !(payee.paypal || payee.venmo || payee.zelle) && <small>{payee.name} hasn't added PayPal, Venmo or Zelle yet.</small>}
       <button className="quiet" disabled={busy} onClick={() => run(async () => { await act("POST", "/payments", t); onClose(); })}>Mark as paid</button>
       <ErrorNote>{error}</ErrorNote>
     </Dialog>
