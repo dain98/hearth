@@ -192,8 +192,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
   app.post("/api/login", async (c) => {
     const input = await read(c, loginInput);
     // Names nobody has are counted and checked like real ones, so an answer never tells a stranger who lives here.
-    // Sharing 256 counters keeps the list small, and limits how much password checking strangers can cause.
-    const key = `sign-in ${hashToken(input.name.toLowerCase()).slice(0, 2)}`;
+    // Hashed, so an enormous name takes no more room than a short one.
+    const key = `sign-in ${hashToken(input.name.toLowerCase())}`;
     countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
     const m = db.get<MemberRow>("SELECT * FROM members WHERE active AND name = ?", input.name);
     const right = await checkPassword(input.password, m?.password_hash ?? await nobody);
