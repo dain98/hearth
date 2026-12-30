@@ -88,3 +88,7 @@ npx playwright install                       # once
 npm run build && npm run test:browser        # Chrome, Firefox and Safari
 docker build -t hearth . && test/container.sh hearth
 ```
+
+## License
+
+[MIT](LICENSE). The typeface, Zilla Slab, has [its own license](src/web/fonts/LICENSE).
