@@ -43,6 +43,8 @@ const visionService = z.object({
 const visionInput = visionService.extend({ model: text("The model's name", 120) });
 const scanInput = z.object({ image: photo(5_500_000).pipe(z.string("Send a photo.")), sample: z.boolean().default(false) });
 const meInput = z.object({
+  // Optional, because a tab left open from before names could be changed doesn't send it.
+  name: person.shape.name.optional(),
   color, avatar: photo(60_000),
   ntfyTopic: z.string().trim().regex(/^[\w-]{0,64}$/, "A topic can only use letters, numbers, dashes and underscores.").transform((t) => t || null),
   // Pasted links and @names are accepted, but only the username is kept.
@@ -287,8 +289,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
       hash = await hashPassword(input.newPassword);
     }
     db.tx(() => {
-      needFree(null, input.color, me.id);
-      db.run("UPDATE members SET color = ?, ntfy_topic = ?, paypal = ?, venmo = ?, zelle = ?, password_hash = ? WHERE id = ?", input.color, input.ntfyTopic, input.paypal, input.venmo, input.zelle, hash, me.id);
+      needFree(input.name ?? null, input.color, me.id);
+      db.run("UPDATE members SET name = ?, color = ?, ntfy_topic = ?, paypal = ?, venmo = ?, zelle = ?, password_hash = ? WHERE id = ?", input.name ?? me.name, input.color, input.ntfyTopic, input.paypal, input.venmo, input.zelle, hash, me.id);
       if (input.avatar !== undefined) db.run("UPDATE members SET avatar = ? WHERE id = ?", input.avatar, me.id);
       if (input.newPassword) db.run("DELETE FROM sessions WHERE member_id = ? AND token_hash != ?", me.id, hashToken(getCookie(c, cookieName(c))!));
     });

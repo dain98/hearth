@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from "react";
 import { ALL, rebalance, shareOut, type Share } from "../shared/money.ts";
 import { useHouse } from "./api.ts";
 import { memberOf, money, parseDecimal } from "./format.ts";
-import { thread } from "./ui.tsx";
+import { IconButton, thread } from "./ui.tsx";
 
 /** One slider each, always adding up to 100%: moving one moves the rest. */
 export function PercentSliders({ value, onChange, total }: { value: Share[]; onChange: (v: Share[]) => void; total: number }) {
@@ -25,7 +25,7 @@ export function PercentSliders({ value, onChange, total }: { value: Share[]; onC
 
   return (
     <fieldset className="sliders">
-      <legend>Each person's percentage</legend>
+      <legend className="spoken">Each person's percentage</legend>
       {value.map(({ memberId: id, amount }) => {
         const { name, color } = memberOf(house, id);
         const isLocked = locked.includes(id);
@@ -33,8 +33,7 @@ export function PercentSliders({ value, onChange, total }: { value: Share[]; onC
         const stuck = isLocked || value.every((s) => s.memberId === id || locked.includes(s.memberId));
         return (
           <div key={id} style={{ ...thread(color), "--at": `${amount / 100}%` } as CSSProperties}>
-            <span>{name}</span>
-            <output>{each.has(id) && money(each.get(id)!, house.currency)}</output>
+            <span>{name}<output>{each.has(id) && money(each.get(id)!, house.currency)}</output></span>
             <input type="range" aria-label={`${name}, slider`} aria-valuetext={`${amount / 100}%`} min={0} max={ALL} step={100} disabled={stuck}
               value={amount} onChange={(e) => move(id, Number(e.target.value))} />
             <label>
@@ -48,7 +47,7 @@ export function PercentSliders({ value, onChange, total }: { value: Share[]; onC
                 }}
                 onBlur={(e) => e.target.validity.valid && setDraft(null)} />%
             </label>
-            <button type="button" className={isLocked ? undefined : "quiet"} aria-pressed={isLocked} aria-label={`Lock ${name}`} onClick={() => lock(id)}>Lock</button>
+            <IconButton icon={isLocked ? "locked" : "unlocked"} label={`Lock ${name}`} aria-pressed={isLocked} onClick={() => lock(id)} />
           </div>
         );
       })}

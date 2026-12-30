@@ -1,10 +1,33 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import type { Member } from "../shared/types.ts";
 import { useHouse, useTask } from "./api.ts";
 import { active, money, parseMoney } from "./format.ts";
 
 /** Colours whatever is inside with one housemate's thread. */
 export const thread = (hex: string) => ({ "--t": hex }) as CSSProperties;
+
+const ICONS = {
+  close: "M6 6l12 12M18 6L6 18",
+  plus: "M12 5v14M5 12h14",
+  back: "M15 5l-7 7 7 7",
+  next: "M9 5l7 7-7 7",
+  edit: "M5 19l1-4L16 5l3 3L9 18z",
+  locked: "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11",
+  unlocked: "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0",
+};
+
+export const Icon = ({ name }: { name: keyof typeof ICONS }) => (
+  <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[name]} /></svg>
+);
+
+export const IconButton = ({ icon, label, ...rest }: { icon: keyof typeof ICONS; label: string } & ComponentProps<"button">) => (
+  <button type="button" className="bare" aria-label={label} title={label} {...rest}><Icon name={icon} /></button>
+);
+
+/** The page's one way to add something. On a phone it floats in the corner. */
+export const AddButton = ({ label, onClick }: { label: string; onClick: () => void }) => (
+  <button className="add quiet" onClick={onClick}><Icon name="plus" /><span>{label}</span></button>
+);
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -20,7 +43,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       <div className="dialog-body">
         <header>
           <h2 id={id}>{title}</h2>
-          <button type="button" className="quiet" onClick={() => ref.current!.close()}>Close</button>
+          <IconButton icon="close" label="Close" onClick={() => ref.current!.close()} />
         </header>
         {children}
       </div>
@@ -47,10 +70,10 @@ export const Avatar = ({ member }: { member: Pick<Member, "name" | "color" | "av
   </span>
 );
 
-export function PhotoButton({ label, onPick, disabled }: { label: string; onPick: (file: File) => void; disabled?: boolean }) {
+export function PhotoButton({ label, onPick, disabled, look = "quiet", children }: { label: string; onPick: (file: File) => void; disabled?: boolean; look?: "quiet" | "text" | "row"; children?: ReactNode }) {
   return (
-    <label className={`button quiet ${disabled ? "disabled" : ""}`}>
-      {label}
+    <label className={`button ${look} ${disabled ? "disabled" : ""}`}>
+      <span>{label}</span>{children}
       <input type="file" accept="image/*" disabled={disabled} onChange={(e: ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         e.target.value = "";
@@ -135,7 +158,7 @@ export function Remove({ label, confirm, path, onDone }: { label: string; confir
   const { act } = useHouse();
   const { busy, error, run } = useTask();
   const [asking, setAsking] = useState(false);
-  if (!asking) return <button type="button" className="quiet" onClick={() => setAsking(true)}>{label}</button>;
+  if (!asking) return <button type="button" className="text" onClick={() => setAsking(true)}>{label}</button>;
   return (
     <div className="confirm">
       <p>{confirm}</p>
