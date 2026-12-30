@@ -459,6 +459,13 @@ test("signing in answers the same for names nobody has", async () => {
   assert.deepEqual(await answers("Stranger"), real);
 });
 
+test("a flood of made-up names is turned away, and sign-in works again once it stops", async () => {
+  const { client } = await household();
+  const flood = await Promise.all(Array.from({ length: 60 }, (_, i) => client()("POST", "/login", { name: `Stranger ${i}`, password: "wrong" })));
+  assert.deepEqual([...new Set(flood.map((r) => r.status))].sort(), [401, 503]);
+  assert.equal((await client()("POST", "/login", { name: "Priya", password: "password1" })).status, 200);
+});
+
 test("a right password doesn't wipe out earlier wrong ones", async () => {
   const { client } = await household();
   const login = async (password: string) => (await client()("POST", "/login", { name: "Priya", password })).status;

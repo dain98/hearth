@@ -19,7 +19,7 @@ import { listModels, readReceipt } from "./vision.ts";
 type Env = { Variables: { me: number } };
 type MemberRow = { id: number; name: string; password_hash: string; is_host: number };
 
-const fail = (status: 400 | 401 | 403 | 404 | 409 | 415 | 429 | 502, message: string) => new HTTPException(status, { message });
+const fail = (status: 400 | 401 | 403 | 404 | 409 | 415 | 429 | 502 | 503, message: string) => new HTTPException(status, { message });
 
 const text = (label: string, max = 80) => z.string().trim().min(1, `${label} is empty.`).max(max, `${label} is too long.`);
 const password = z.string().min(8, "Use a password of at least 8 characters.").max(200, "That password is too long.");
@@ -188,19 +188,32 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     return c.json({});
   });
 
+  // Checking a password is slow on purpose. One at a time, with a short line, a flood of made-up names
+  // can't tie up the server or fill the list of tries, and sign-in works again as soon as it stops.
+  let line: Promise<unknown> = Promise.resolve();
+  let waiting = 0;
+  const inLine = async <T>(work: () => Promise<T>) => {
+    if (waiting >= 20) throw fail(503, "Hearth is busy. Try again in a moment.");
+    waiting++;
+    const turn = line.then(work).finally(() => { waiting--; });
+    line = turn.catch(() => {});
+    return turn;
+  };
   const nobody = hashPassword(randomUUID());
   app.post("/api/login", async (c) => {
     const input = await read(c, loginInput);
     // Names nobody has are counted and checked like real ones, so an answer never tells a stranger who lives here.
     // Hashed, so an enormous name takes no more room than a short one.
     const key = `sign-in ${hashToken(input.name.toLowerCase())}`;
-    countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
-    const m = db.get<MemberRow>("SELECT * FROM members WHERE active AND name = ?", input.name);
-    const right = await checkPassword(input.password, m?.password_hash ?? await nobody);
-    if (!m || !right) throw fail(401, "That name and password don't match.");
-    uncountTry(key);
-    signIn(c, m.id);
-    return c.json({});
+    return inLine(async () => {
+      countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
+      const m = db.get<MemberRow>("SELECT * FROM members WHERE active AND name = ?", input.name);
+      const right = await checkPassword(input.password, m?.password_hash ?? await nobody);
+      if (!m || !right) throw fail(401, "That name and password don't match.");
+      uncountTry(key);
+      signIn(c, m.id);
+      return c.json({});
+    });
   });
 
   const invite = (c: Context) => {
