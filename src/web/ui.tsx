@@ -64,9 +64,9 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
 export const ErrorNote = ({ children }: { children: string }) => (children ? <p className="error" role="alert">{children}</p> : null);
 
 /** Someone's photo framed in their colour, or their initial until they add one. */
-export const Avatar = ({ member }: { member: Pick<Member, "name" | "color" | "avatar"> }) => (
-  <span className="avatar" style={thread(member.color)} aria-hidden="true">
-    {member.avatar ? <img src={`data:image/jpeg;base64,${member.avatar}`} alt="" /> : [...member.name][0]}
+export const Avatar = ({ member, letters = [...member.name][0]! }: { member: Pick<Member, "name" | "color" | "avatar">; letters?: string }) => (
+  <span className="avatar" style={{ ...thread(member.color), ...([...letters].length > 1 && { fontSize: [...letters].length > 2 ? ".65em" : ".85em" }) }} aria-hidden="true">
+    {member.avatar ? <img src={`data:image/jpeg;base64,${member.avatar}`} alt="" /> : letters}
   </span>
 );
 

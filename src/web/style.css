@@ -109,7 +109,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 36px 32px 72px; }
 .many .cell { padding: 0; flex-direction: column; justify-content: space-between; align-items: stretch; }
 .many .cell .when { position: static; font-size: 1rem; white-space: nowrap; padding: 1px 0; text-align: center; justify-content: center; }
 .many .cell .avatar { width: 100%; height: auto; aspect-ratio: 1; max-height: 38px; border: 0; }
-.many .cell .avatar:has(img) { padding: 0; }
+.many .cell .avatar { flex-wrap: nowrap; padding: 0; white-space: nowrap; }
 .many .cell.done .avatar, .many .cell.missed .avatar { opacity: .6; }
 .many .cell .check { align-self: center; color: var(--linen); }
 .many .cell:is(.done, .missed) .when { padding: 1px 0; }
