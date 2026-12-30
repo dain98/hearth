@@ -17,7 +17,9 @@ export function MoneyPage() {
   const { house } = useHouse();
   const [expense, setExpense] = useState<Expense | "new" | null>(null);
   const [photo, setPhoto] = useState<File | undefined>();
-  const [settling, setSettling] = useState<{ from: number; to: number } | null>(null);
+  // Kept as it was when opened: the page refreshes underneath, and someone may already have sent this amount.
+  const [settling, setSettling] = useState<Settling | null>(null);
+  const settle = (t: Transfer) => setSettling({ ...t, after: house.ledger });
   const [adding, setAdding] = useState(false);
   const [listing, setListing] = useState(false);
   const [paying, setPaying] = useState(false);
@@ -25,7 +27,6 @@ export function MoneyPage() {
   const [shown, setShown] = useState(PAGE);
   const cash = (n: number) => money(n, house.currency);
   const scan = (file: File) => { setAdding(false); setPhoto(file); setExpense("new"); };
-  const transfer = settling && house.transfers.find((t) => t.from === settling.from && t.to === settling.to);
   const nextBill = house.bills.map((b) => b.nextOn).toSorted()[0];
   const balance = house.balances.find((b) => b.memberId === house.me.id)!.amount;
   const months = Map.groupBy(house.expenses.slice(0, shown), (e) => monthYear(e.date));
@@ -78,8 +79,8 @@ export function MoneyPage() {
                 {house.transfers.toSorted((a, b) => Number(b.from === house.me.id) - Number(a.from === house.me.id)).map((t) => (
                   <li key={`${t.from}-${t.to}`}>
                     {t.from === house.me.id
-                      ? <div className="row"><span>{whoPays(house, t)}<b>{cash(t.amount)}</b></span><button aria-label={`Settle up with ${memberOf(house, t.to).name}`} onClick={() => setSettling(t)}>Settle up</button></div>
-                      : <button className="row" onClick={() => setSettling(t)}><span>{whoPays(house, t)}</span><b>{cash(t.amount)}</b><Icon name="next" /></button>}
+                      ? <div className="row"><span>{whoPays(house, t)}<b>{cash(t.amount)}</b></span><button aria-label={`Settle up with ${memberOf(house, t.to).name}`} onClick={() => settle(t)}>Settle up</button></div>
+                      : <button className="row" onClick={() => settle(t)}><span>{whoPays(house, t)}</span><b>{cash(t.amount)}</b><Icon name="next" /></button>}
                   </li>
                 ))}
               </ul>
@@ -108,7 +109,7 @@ export function MoneyPage() {
         </Dialog>
       )}
       {listing && <Dialog title="Monthly bills" onClose={() => setListing(false)}><Bills onOpen={setBill} /></Dialog>}
-      {transfer && <SettleDialog transfer={transfer} onClose={() => setSettling(null)} />}
+      {settling && <SettleDialog transfer={settling} onClose={() => setSettling(null)} />}
       {expense && (expense !== "new" && expense.isPayment
         ? <PaymentDialog payment={expense} onClose={() => setExpense(null)} />
         : <ExpenseDialog expense={expense === "new" ? null : expense} photo={photo} onClose={() => { setExpense(null); setPhoto(undefined); }} />)}
@@ -137,8 +138,10 @@ function Bills({ onOpen }: { onOpen: (b: Bill) => void }) {
   );
 }
 
+type Settling = Transfer & { after: number };
+
 /** Ways to pay, for whoever owes it, and marking it as paid. */
-function SettleDialog({ transfer: t, onClose }: { transfer: Transfer; onClose: () => void }) {
+function SettleDialog({ transfer: t, onClose }: { transfer: Settling; onClose: () => void }) {
   const { house, act } = useHouse();
   const { busy, error, run } = useTask();
   const [zelle, setZelle] = useState(false);
@@ -162,7 +165,7 @@ function SettleDialog({ transfer: t, onClose }: { transfer: Transfer; onClose: (
         </>
       )}
       {mine && !(payee.paypal || payee.venmo || payee.zelle) && <small>{payee.name} hasn't added PayPal, Venmo or Zelle yet.</small>}
-      <button className="quiet" disabled={busy} onClick={() => run(async () => { await act("POST", "/payments", { from: t.from, to: t.to, amount: t.amount, after: house.ledger }); onClose(); })}>Mark as paid</button>
+      <button className="quiet" disabled={busy} onClick={() => run(async () => { await act("POST", "/payments", t); onClose(); })}>Mark as paid</button>
       <ErrorNote>{error}</ErrorNote>
     </Dialog>
   );

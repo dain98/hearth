@@ -26,6 +26,13 @@ for (const [size, viewport] of [["computer", { width: 1280, height: 900 }], ["ph
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${path} scrolls sideways`).toBeLessThanOrEqual(0);
       expect.soft(await problems(page), path).toEqual([]);
     }
+    expect(errors).toEqual([]);
+  });
+
+  test(`every dialog is accessible on a ${size}`, async ({ page, context }) => {
+    test.slow(); // One accessibility check per dialog adds up.
+    await page.setViewportSize(viewport);
+    await fillHouse(context.request);
     const phone = size === "phone";
     // On a phone, everything under Money is added from one menu.
     const openMoney = async (name: string, inMenu: string) => {
@@ -51,6 +58,5 @@ for (const [size, viewport] of [["computer", { width: 1280, height: 900 }], ["ph
     await page.getByLabel("Allen, percent").fill("80");
     await expect(page.getByLabel("Allen, percent")).toHaveValue("60");
     expect.soft(await problems(page), "percentages").toEqual([]);
-    expect(errors).toEqual([]);
   });
 }

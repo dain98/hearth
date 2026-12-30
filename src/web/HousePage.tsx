@@ -101,7 +101,9 @@ const plain = { maxLength: 100, autoComplete: "off", autoCapitalize: "none", spe
 function YourSettings() {
   const { house, act } = useHouse();
   const me = memberOf(house, house.me.id);
-  const [name, setName] = useState(me.name);
+  // Only sent once edited, or saving something else in an old tab would undo a newer name.
+  const [newName, setNewName] = useState<string | null>(null);
+  const name = newName ?? me.name;
   const [color, setColor] = useState(me.color);
   const [avatar, setAvatar] = useState(me.avatar);
   const [topic, setTopic] = useState(house.me.ntfyTopic ?? "");
@@ -117,12 +119,13 @@ function YourSettings() {
   const server = house.ntfyServer.replace(/^https?:\/\//, "");
   return (
     <form onChange={() => setSaved(false)} onSubmit={save.onSubmit(async () => {
-      await act("PUT", "/me", { name, color, ...(avatar !== me.avatar && { avatar }), ntfyTopic: topic, ...pay, ...(newPassword && { newPassword, currentPassword }) });
+      await act("PUT", "/me", { ...(newName !== null && { name }), color, ...(avatar !== me.avatar && { avatar }), ntfyTopic: topic, ...pay, ...(newPassword && { newPassword, currentPassword }) });
+      setNewName(null);
       setCurrentPassword("");
       setNewPassword("");
       setSaved(true);
     })}>
-      <Field label="Your name" hint="You sign in with this too."><input required maxLength={24} autoComplete="username" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="Your name" hint="You sign in with this too."><input required maxLength={24} autoComplete="username" value={name} onChange={(e) => setNewName(e.target.value)} /></Field>
       <div className="your-photo">
         <Avatar member={{ name: name.trim() || me.name, color, avatar }} />
         <div className="actions">

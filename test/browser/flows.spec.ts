@@ -178,6 +178,34 @@ test("a payment form left open still notices the same payment made elsewhere", a
   await expect(dialog.getByRole("alert")).toContainText("Someone just recorded that same payment");
 });
 
+test("settling up records the amount that was shown, even if more is owed by then", async ({ page, context }) => {
+  await fillHouse(context.request);
+  await page.goto("/money");
+  await page.getByRole("button", { name: "Settle up with Noah" }).click();
+  const { today } = await (await context.request.get("/api/house")).json();
+  await context.request.post("/api/expenses", { data: { description: "Lamp", amount: 3000, payerId: 3, date: today, split: { equally: [1, 2, 3] } } });
+  const refreshed = page.waitForResponse("**/api/house");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await refreshed;
+  const heading = page.getByRole("heading", { level: 1, includeHidden: true });
+  await expect(heading).toHaveText("You owe $31.81");
+  await expect(page.getByRole("dialog").getByRole("heading")).toHaveText("You pay Noah $21.81");
+  await page.getByRole("button", { name: "Mark as paid" }).click();
+  await expect(heading).toHaveText("You owe $10.00");
+});
+
+test("saving other settings doesn't undo a name changed elsewhere", async ({ page, context }) => {
+  await fillHouse(context.request);
+  await page.goto("/house");
+  await page.getByRole("button", { name: "You and how you get paid" }).click();
+  await context.request.put("/api/me", { data: { name: "Dainy", color: "#edbd45", ntfyTopic: "", paypal: "", venmo: "", zelle: "" } });
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Venmo username").fill("dainy");
+  await dialog.getByRole("button", { name: "Save your settings" }).click();
+  await expect(dialog.getByRole("button", { name: "Saved" })).toBeVisible();
+  await expect(dialog.getByLabel("Your name")).toHaveValue("Dainy");
+});
+
 test("a payment from someone who owes you is suggested the right way round", async ({ page, context }) => {
   await fillHouse(context.request);
   const { today } = await (await context.request.get("/api/house")).json();
