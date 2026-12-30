@@ -150,6 +150,22 @@ test("an overdue fortnightly chore survives an edit that's undone", async ({ pag
   await expect(page.getByRole("row", { name: /Oven clean/ }).getByRole("button", { name: /, late$/ })).toBeVisible();
 });
 
+test("without a connection, the last version of the house still opens, until signing out", async ({ page, context }) => {
+  await fillHouse(context.request);
+  await page.goto("/money");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("You owe $21.81");
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; while (!(await caches.match("/"))) await new Promise((r) => setTimeout(r, 50)); });
+  await context.setOffline(true);
+  await page.goto("/supplies");
+  await expect(page.getByRole("status")).toContainText("You're seeing the last version that loaded.");
+  await expect(page.getByRole("button", { name: "Edit Toilet roll" })).toBeVisible();
+  await context.setOffline(false);
+  await page.goto("/house");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("house"))).toBeNull();
+});
+
 test("part of a debt can be paid", async ({ page, context }) => {
   await fillHouse(context.request);
   await page.goto("/money");

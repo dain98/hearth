@@ -14,6 +14,8 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
     method,
     headers: { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    // Changes wait as long as it takes, because giving up wouldn't say whether they were saved.
+    signal: method === "GET" ? AbortSignal.timeout(15_000) : undefined,
   }).catch(() => {
     throw new ApiError(0, "Can't reach Hearth. Check your connection and try again.");
   });

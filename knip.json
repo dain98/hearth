@@ -1,5 +1,5 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/web/main.tsx"],
+  "entry": ["src/web/main.tsx", "src/web/public/sw.js"],
   "ignoreDependencies": ["@tesseract.js-data/eng", "@tesseract.js-data/kor"]
 }

@@ -119,6 +119,14 @@ export const migrations = [
   )`,
   "ALTER TABLE expenses ADD COLUMN note TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE bills ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+  // One per signed-in device, so signing out or changing the password ends its notifications too.
+  `
+  ALTER TABLE house ADD COLUMN push_key TEXT;
+  CREATE TABLE push_subscriptions (
+    token_hash TEXT PRIMARY KEY REFERENCES sessions ON DELETE CASCADE, endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL, auth TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export class Db {

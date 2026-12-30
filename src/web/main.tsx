@@ -8,7 +8,9 @@ import { HousePage } from "./HousePage.tsx";
 import { Join, Login, Setup } from "./Entry.tsx";
 import { MoneyPage } from "./MoneyPage.tsx";
 import { NotesPage } from "./NotesPage.tsx";
+import { isOn } from "./push.ts";
 import { RotaPage } from "./RotaPage.tsx";
+import { save, saved } from "./saved.ts";
 import { SuppliesPage } from "./SuppliesPage.tsx";
 import { thread } from "./ui.tsx";
 
@@ -35,24 +37,39 @@ function App() {
   const signedOut = useCallback((e: unknown) => {
     if (!(e instanceof ApiError) || e.status !== 401) return false;
     setHouse(null);
+    save(null);
     setSession({ needsSetup: false, needsCode: false, signedIn: false });
     return true;
   }, []);
 
   const load = useCallback(async () => {
+    const useSaved = (why: string) => {
+      setOffline(why);
+      const last = saved();
+      if (!last) return;
+      setHouse((h) => h ?? last);
+      setSession((s) => s ?? { needsSetup: false, needsCode: false, signedIn: true });
+    };
+    const slow = setTimeout(() => useSaved("Hearth is taking a while to answer."), 3000);
     try {
       const s = await call<Session>("GET", "/session");
-      setHouse(s.signedIn ? await call<House>("GET", "/house") : null);
+      const h = s.signedIn ? await call<House>("GET", "/house") : null;
+      setHouse(h);
+      save(h);
       setSession(s);
       setOffline("");
     } catch (e) {
-      if (!signedOut(e)) setOffline((e as Error).message);
+      if (!signedOut(e)) useSaved((e as Error).message);
+    } finally {
+      clearTimeout(slow);
     }
   }, [signedOut]);
 
   const act = useCallback(async (method: string, to: string, body?: unknown) => {
     try {
-      setHouse(await call<House>(method, to, body));
+      const h = await call<House>(method, to, body);
+      setHouse(h);
+      save(h);
     } catch (e) {
       // A conflict means someone else changed this first, so show what it looks like now.
       if (!signedOut(e) && e instanceof ApiError && e.status === 409) void load();
@@ -73,6 +90,9 @@ function App() {
       removeEventListener("popstate", back);
     };
   }, [load]);
+
+  const signedIn = !!house;
+  useEffect(() => { if (signedIn) void isOn().catch(() => {}); }, [signedIn]);
 
   const entered = () => { go("/"); void load(); };
   const current = pages.find((p) => p.path === path) ?? pages[0]!;
@@ -107,4 +127,6 @@ function App() {
   );
 }
 
+// In development it would keep serving old files.
+if (import.meta.env.PROD && "serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => {});
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);

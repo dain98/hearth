@@ -17,7 +17,7 @@
 
 * { box-sizing: border-box; }
 html { background: var(--cloth); }
-body { margin: 0; color: var(--linen); /* Not the font shorthand: it resets font-variant-numeric, and minifying puts it last. */ font-family: "Zilla Slab", Rockwell, "Roboto Slab", serif; font-size: 1.125rem; line-height: 1.5; font-variant-numeric: lining-nums tabular-nums; }
+body { margin: 0; padding-top: env(safe-area-inset-top); color: var(--linen); /* Not the font shorthand: it resets font-variant-numeric, and minifying puts it last. */ font-family: "Zilla Slab", Rockwell, "Roboto Slab", serif; font-size: 1.125rem; line-height: 1.5; font-variant-numeric: lining-nums tabular-nums; }
 h1, h2, h3, p, ul, ol { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
 h1 { font-size: clamp(1.9rem, 4.6vw, 2.9rem); line-height: 1.1; font-weight: 600; letter-spacing: -.015em; text-wrap: balance; max-width: 22ch; overflow-wrap: anywhere; }
@@ -166,6 +166,12 @@ dialog::backdrop { background: rgb(8 11 28 / .72); }
 .dialog-body header { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
 .dialog-body header .bare { margin: -5px -10px -5px 0; }
 .menu { margin-top: -10px; }
+.device { display: grid; gap: 6px; }
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; cursor: pointer; }
+.switch input { appearance: none; position: relative; width: 48px; height: 28px; border-radius: 14px; background: var(--seam); cursor: pointer; }
+.switch input::before { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--cloth); transition: transform .15s ease-out; }
+.switch input:checked { background: var(--linen); border-color: var(--linen); }
+.switch input:checked::before { transform: translateX(20px); }
 .dialog-body h2 { font-size: 1.6rem; overflow-wrap: anywhere; }
 .confirm { display: grid; gap: 12px; }
 .turn .person { vertical-align: bottom; }
@@ -246,7 +252,7 @@ input:disabled { opacity: .6; cursor: default; }
 .alone { display: grid; gap: 20px; justify-items: start; }
 
 @keyframes rise { from { transform: translateY(32px); } }
-@media (prefers-reduced-motion: reduce) { .rotation .sorting li:not(.lifted), .rotation .slide { transition: none; } dialog[open] { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .rotation .sorting li:not(.lifted), .rotation .slide, .switch input::before { transition: none; } dialog[open] { animation: none !important; } }
 /* The tick, outline or fading still says it where the word would not fit. */
 @media (min-width: 861px) and (max-width: 960px) { .cell .who em { display: none; } }
 @media (max-width: 860px) {
@@ -313,7 +319,7 @@ input:disabled { opacity: .6; cursor: default; }
   .bolt i { background: var(--faded); }
   .note-body.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
 
-  dialog { width: 100%; max-width: 100%; margin: auto 0 0; border-width: 2px 0 0; border-radius: 0; }
+  dialog { width: 100%; max-width: 100%; max-height: calc(100dvh - 24px - env(safe-area-inset-top)); margin: auto 0 0; border-width: 2px 0 0; border-radius: 0; }
   dialog[open] { animation: rise .18s ease-out; }
   .dialog-body { padding: 18px 18px calc(22px + env(safe-area-inset-bottom)); gap: 16px; }
   .dialog-body h2 { font-size: 1.4rem; }

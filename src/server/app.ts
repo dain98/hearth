@@ -11,6 +11,7 @@ import { turnInReturn, type Invite, type Session } from "../shared/types.ts";
 import { checkPassword, createInvite, createSession, hashPassword, hashToken, SESSION_DAYS } from "./auth.ts";
 import type { Db } from "./db.ts";
 import * as house from "./house.ts";
+import { devicesOf, isPushService, publicKey, sendPush } from "./push.ts";
 import { sendNtfy, type Ntfy } from "./reminders.ts";
 import { listModels, readReceipt } from "./vision.ts";
 
@@ -78,8 +79,13 @@ const MAX_DAYS = 730;
 const noteInput = z.object({ title: text("The title", 80), body: z.string().max(5000, "The note is too long.") });
 const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(MAX_DAYS, "Enter two years or less.") });
 const boughtInput = z.object({ amount: amount.nullable() });
+const pushInput = z.object({
+  endpoint: z.string().max(1000).refine(isPushService, "This browser's notification service isn't one Hearth can use."),
+  // A point on the curve, uncompressed, and 16 random bytes.
+  keys: z.object({ p256dh: z.string().regex(/^B[\w-]{86}=?$/), auth: z.string().regex(/^[\w-]{22}(==)?$/) }, "This browser's notification keys aren't valid."),
+});
 
-export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }: { ntfy: Ntfy; setupCode?: string; clock?: () => Date }) {
+export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), post = fetch }: { ntfy: Ntfy; setupCode?: string; clock?: () => Date; post?: typeof fetch }) {
   const app = new Hono<Env>();
   const failures = new Map<string, { count: number; until: number }>();
 
@@ -305,6 +311,28 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date() }:
       throw fail(502, `Couldn't reach ${ntfy.url}. Check the server's ntfy settings.`);
     });
     return state(c);
+  });
+
+  const sessionHash = (c: Context) => hashToken(getCookie(c, cookieName(c))!);
+  app.get("/api/push", (c) => c.json({ key: publicKey(db) }));
+  app.put("/api/push", async (c) => {
+    const { endpoint, keys } = await read(c, pushInput);
+    db.run("INSERT OR REPLACE INTO push_subscriptions (token_hash, endpoint, p256dh, auth) VALUES (?, ?, ?, ?)", sessionHash(c), endpoint, keys.p256dh, keys.auth);
+    return c.json({});
+  });
+  app.delete("/api/push", (c) => {
+    db.run("DELETE FROM push_subscriptions WHERE token_hash = ?", sessionHash(c));
+    return c.json({});
+  });
+  app.post("/api/push/test", async (c) => {
+    const { endpoint } = db.get<{ endpoint: string }>("SELECT endpoint FROM push_subscriptions WHERE token_hash = ?", sessionHash(c)) ?? {};
+    const device = devicesOf(db, c.get("me"), clock()).find((d) => d.endpoint === endpoint);
+    if (!device) throw fail(400, "Turn on reminders for this device first.");
+    await sendPush(db, device, "Reminders from the house will look like this.", clock(), post).catch((e) => {
+      console.error("Test notification failed:", e);
+      throw fail(502, "The notification service didn't accept a test. The server's log says why.");
+    });
+    return c.json({});
   });
 
   app.post("/api/invites", (c) => c.json({ path: createInvite(db, null, clock().getTime()) }));
