@@ -8,9 +8,8 @@ import { HousePage } from "./HousePage.tsx";
 import { Join, Login, Setup } from "./Entry.tsx";
 import { MoneyPage } from "./MoneyPage.tsx";
 import { NotesPage } from "./NotesPage.tsx";
-import { isOn } from "./push.ts";
 import { RotaPage } from "./RotaPage.tsx";
-import { save, saved } from "./saved.ts";
+import { forget, save, saved, signOuts } from "./saved.ts";
 import { SuppliesPage } from "./SuppliesPage.tsx";
 import { thread } from "./ui.tsx";
 
@@ -37,7 +36,7 @@ function App() {
   const signedOut = useCallback((e: unknown) => {
     if (!(e instanceof ApiError) || e.status !== 401) return false;
     setHouse(null);
-    save(null);
+    forget();
     setSession({ needsSetup: false, needsCode: false, signedIn: false });
     return true;
   }, []);
@@ -50,12 +49,14 @@ function App() {
       setHouse((h) => h ?? last);
       setSession((s) => s ?? { needsSetup: false, needsCode: false, signedIn: true });
     };
+    const asked = signOuts();
     const slow = setTimeout(() => useSaved("Hearth is taking a while to answer."), 3000);
     try {
       const s = await call<Session>("GET", "/session");
       const h = s.signedIn ? await call<House>("GET", "/house") : null;
       setHouse(h);
-      save(h);
+      if (h) save(h, asked);
+      else forget();
       setSession(s);
       setOffline("");
     } catch (e) {
@@ -66,10 +67,11 @@ function App() {
   }, [signedOut]);
 
   const act = useCallback(async (method: string, to: string, body?: unknown) => {
+    const asked = signOuts();
     try {
       const h = await call<House>(method, to, body);
       setHouse(h);
-      save(h);
+      save(h, asked);
     } catch (e) {
       // A conflict means someone else changed this first, so show what it looks like now.
       if (!signedOut(e) && e instanceof ApiError && e.status === 409) void load();
@@ -90,9 +92,6 @@ function App() {
       removeEventListener("popstate", back);
     };
   }, [load]);
-
-  const signedIn = !!house;
-  useEffect(() => { if (signedIn) void isOn().catch(() => {}); }, [signedIn]);
 
   const entered = () => { go("/"); void load(); };
   const current = pages.find((p) => p.path === path) ?? pages[0]!;

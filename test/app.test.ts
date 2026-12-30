@@ -74,6 +74,8 @@ test("reminders go once to each signed-in device, and stop when it signs out", a
   const { key } = (await phone("GET", "/push")).data;
   assert.equal((await phone("GET", "/push")).data.key, key, "the house keeps its key");
   assert.equal((await phone("PUT", "/push", at("phone"))).status, 200);
+  assert.equal((await phone("GET", "/push")).data.endpoint, "https://web.push.apple.com/phone");
+  assert.equal((await priya("GET", "/push")).data.endpoint, null, "each sign-in turns on its own");
   assert.equal((await priya("PUT", "/push", at("laptop"))).status, 200);
   assert.equal((await phone("POST", "/push/test", {})).status, 200);
   assert.deepEqual(sent.map((s) => s.url), ["https://web.push.apple.com/phone"]);

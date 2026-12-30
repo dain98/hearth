@@ -13,32 +13,35 @@ export function whyNot(): string | null {
 }
 
 const current = async () => (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
-const register = (s: PushSubscription) => call("PUT", "/push", s.toJSON());
+type Push = { /** The house's public key. */ key: string; /** Where this sign-in gets its reminders, if they're on. */ endpoint: string | null };
+const RETRY = "This device couldn't finish setting up reminders. Check your connection and try again.";
 
 export async function turnOn() {
   // First, because Safari only allows asking straight after a tap.
   if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications are blocked for Hearth. Allow them in this device's settings, then try again.");
-  const { key } = await call<{ key: string }>("GET", "/push");
-  // Waiting on its own would never end if this failed when the page opened.
-  await navigator.serviceWorker.register("/sw.js");
-  const { pushManager } = await navigator.serviceWorker.ready;
+  const { key } = await call<Push>("GET", "/push");
+  await navigator.serviceWorker.register("/sw.js").catch(() => { throw new Error(RETRY); });
+  // If installing it fails, "ready" never says so.
+  const { pushManager } = await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<never>((_, reject) => { setTimeout(() => reject(new Error(RETRY)), 15_000); }),
+  ]);
   // One made for another house's key at this address can't be used.
   await (await pushManager.getSubscription())?.unsubscribe();
   const subscription = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch(() => {
     throw new Error("This browser couldn't set up notifications. Some privacy settings turn them off.");
   });
-  await register(subscription);
+  await call("PUT", "/push", subscription.toJSON());
 }
 
 export async function turnOff() {
-  await (await current())?.unsubscribe();
   await call("DELETE", "/push");
+  await (await current())?.unsubscribe();
 }
 
-/** Whether they're on. Also tells Hearth again, as signing back in starts afresh and browsers can change the address. */
+/** Whether this sign-in has them on. The browser can still be subscribed from an earlier one, which doesn't count. */
 export async function isOn() {
   if (whyNot() || Notification.permission !== "granted") return false;
   const subscription = await current();
-  if (subscription) await register(subscription);
-  return !!subscription;
+  return !!subscription && (await call<Push>("GET", "/push")).endpoint === subscription.endpoint;
 }

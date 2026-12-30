@@ -159,10 +159,30 @@ test("without a connection, the last version of the house still opens, until sig
   await page.goto("/supplies");
   await expect(page.getByRole("status")).toContainText("You're seeing the last version that loaded.");
   await expect(page.getByRole("button", { name: "Edit Toilet roll" })).toBeVisible();
+  await page.getByRole("link", { name: "House", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("alert")).toContainText("you're still signed in");
   await context.setOffline(false);
-  await page.goto("/house");
+
+  // Another tab's reply arrives after this one has signed out.
+  const other = await context.newPage();
+  await other.goto("/money");
+  await expect(other.getByRole("heading", { level: 1 })).toHaveText("You owe $21.81");
+  // Held back inside the page, because Playwright can't do it in WebKit once there's a service worker.
+  await other.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await real(...args);
+      if (String(args[0]).endsWith("/api/house")) await new Promise((r) => { addEventListener("release", r, { once: true }); Object.assign(window, { held: true }); });
+      return res;
+    };
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await other.waitForFunction(() => "held" in window);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await other.evaluate(() => dispatchEvent(new Event("release")));
+  await other.waitForTimeout(300);
   expect(await page.evaluate(() => localStorage.getItem("house"))).toBeNull();
 });
 

@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import type { Member } from "../shared/types.ts";
-import { call, useHouse, useTask } from "./api.ts";
+import { ApiError, call, useHouse, useTask } from "./api.ts";
 import { active, memberOf } from "./format.ts";
 import { ColorPicker } from "./ColorPicker.tsx";
 import { openImage, square, toJpeg } from "./photo.ts";
 import { isOn, turnOff, turnOn, whyNot } from "./push.ts";
-import { save } from "./saved.ts";
+import { forget } from "./saved.ts";
 import { VisionSettings } from "./VisionSettings.tsx";
 import { Avatar, CopyField, CurrencySelect, Dialog, ErrorNote, Field, Icon, Person, PhotoButton, Remove } from "./ui.tsx";
 
@@ -16,6 +16,7 @@ export function HousePage() {
   const [picked, setPicked] = useState<Member | null>(null);
   const [setting, setSetting] = useState<keyof typeof SETTINGS | null>(null);
   const { busy, error, run } = useTask();
+  const leaving = useTask();
   const makeLink = (path: string, about: string) => run(async () => {
     const r = await call<{ path: string }>("POST", path);
     setLink({ url: location.origin + r.path, about });
@@ -48,7 +49,8 @@ export function HousePage() {
             ))}
           </ul>
           <DeviceReminders />
-          <button className="text" onClick={() => void signOut()}>Sign out</button>
+          <button className="text" disabled={leaving.busy} onClick={() => leaving.run(signOut)}>Sign out</button>
+          <ErrorNote>{leaving.error}</ErrorNote>
         </section>
       </div>
       {setting && <Dialog title={SETTINGS[setting].title} onClose={() => setSetting(null)}>{SETTINGS[setting].form}</Dialog>}
@@ -69,9 +71,11 @@ export function HousePage() {
 }
 
 async function signOut() {
-  if (!whyNot()) await turnOff().catch(() => {});
-  await call("POST", "/logout").catch(() => {});
-  save(null);
+  // Only the server can end a sign-in, and that ends its reminders too.
+  await call("POST", "/logout").catch((e) => {
+    if (!(e instanceof ApiError) || e.status !== 401) throw new Error("Hearth can't be reached, so you're still signed in. Try again when you're connected.");
+  });
+  forget();
   location.assign("/");
 }
 

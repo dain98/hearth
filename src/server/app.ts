@@ -314,7 +314,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
   });
 
   const sessionHash = (c: Context) => hashToken(getCookie(c, cookieName(c))!);
-  app.get("/api/push", (c) => c.json({ key: publicKey(db) }));
+  const myDevice = (c: Context) => db.get<{ endpoint: string }>("SELECT endpoint FROM push_subscriptions WHERE token_hash = ?", sessionHash(c))?.endpoint ?? null;
+  app.get("/api/push", (c) => c.json({ key: publicKey(db), endpoint: myDevice(c) }));
   app.put("/api/push", async (c) => {
     const { endpoint, keys } = await read(c, pushInput);
     db.run("INSERT OR REPLACE INTO push_subscriptions (token_hash, endpoint, p256dh, auth) VALUES (?, ?, ?, ?)", sessionHash(c), endpoint, keys.p256dh, keys.auth);
@@ -325,7 +326,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     return c.json({});
   });
   app.post("/api/push/test", async (c) => {
-    const { endpoint } = db.get<{ endpoint: string }>("SELECT endpoint FROM push_subscriptions WHERE token_hash = ?", sessionHash(c)) ?? {};
+    const endpoint = myDevice(c);
     const device = devicesOf(db, c.get("me"), clock()).find((d) => d.endpoint === endpoint);
     if (!device) throw fail(400, "Turn on reminders for this device first.");
     await sendPush(db, device, "Reminders from the house will look like this.", clock(), post).catch((e) => {
