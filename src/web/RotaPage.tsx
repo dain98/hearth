@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { addDays, dateInWeek } from "../shared/dates.ts";
+import { initials } from "../shared/names.ts";
 import { describe, type Schedule, type TurnBy } from "../shared/schedule.ts";
 import { turnInReturn, type Chore, type House, type Turn } from "../shared/types.ts";
 import { useHouse, useTask } from "./api.ts";
@@ -127,7 +128,7 @@ function Cell({ house, turn, now, short, onOpen }: { house: House; turn: Turn; n
     <button className={`cell ${turn.done ? "done" : turn.missed ? "missed" : now ? "now" : "later"} ${turn.late ? "late" : ""}`} style={thread(member.color)} title={label} aria-label={label} onClick={onOpen}>
       <span className="when">{short ? Number(turn.due.slice(8)) : dayMonth(turn.due)}</span>
       {short
-        ? <>{turn.done && <Check />}<Avatar member={member} /></>
+        ? <>{turn.done && <Check />}<Avatar member={member} letters={initials(member.name, active(house).filter((m) => m.id !== member.id).map((m) => m.name))} /></>
         : <span className="who">{turn.done && <Check />}{member.avatar && <Avatar member={member} />}{member.name}{state && <em>{state}</em>}</span>}
     </button>
   );

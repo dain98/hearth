@@ -4,6 +4,7 @@ import { firstMonthly, localNow, nextMonthly, weekdayOf, weekOf } from "../src/s
 import { PALETTE, tooAlike, tooDark } from "../src/shared/colors.ts";
 import { splitLinks } from "../src/shared/links.ts";
 import { rebalance, settle, splitEqually } from "../src/shared/money.ts";
+import { initials } from "../src/shared/names.ts";
 import { payOptions } from "../src/shared/pay.ts";
 import { readReceiptText } from "../src/shared/receipt.ts";
 import { describe, slots, startFrom, type Schedule } from "../src/shared/schedule.ts";
@@ -123,4 +124,11 @@ test("links in notes keep their own brackets, but not the punctuation around the
   assert.deepEqual(links("(https://en.wikipedia.org/wiki/It_(novel)) http://[::1] http://[::1]:8080/a."),
     ["https://en.wikipedia.org/wiki/It_(novel)", "http://[::1]", "http://[::1]:8080/a"]);
   assert.deepEqual(links("javascript:alert(1) https:// ftp://x.test"), []);
+});
+
+test("initials tell housemates apart", () => {
+  const house = ["naihyen", "Noah", "Nora", "Dain"];
+  assert.deepEqual(house.map((n) => initials(n, house.filter((o) => o !== n))), ["na", "Noa", "Nor", "D"]);
+  assert.equal(initials("Sam", ["Samantha"]), "Sa", "nothing short enough differs");
+  assert.equal(initials("🦊 Fox", ["Allen"]), "🦊");
 });
