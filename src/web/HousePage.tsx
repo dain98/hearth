@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Member } from "../shared/types.ts";
-import { call, useHouse, useTask } from "./api.ts";
+import { ApiError, call, useHouse, useTask } from "./api.ts";
 import { active, memberOf } from "./format.ts";
 import { ColorPicker } from "./ColorPicker.tsx";
 import { openImage, square, toJpeg } from "./photo.ts";
+import { isOn, turnOff, turnOn, whyNot } from "./push.ts";
+import { forget } from "./saved.ts";
 import { VisionSettings } from "./VisionSettings.tsx";
 import { Avatar, CopyField, CurrencySelect, Dialog, ErrorNote, Field, Icon, Person, PhotoButton, Remove } from "./ui.tsx";
 
@@ -14,6 +16,7 @@ export function HousePage() {
   const [picked, setPicked] = useState<Member | null>(null);
   const [setting, setSetting] = useState<keyof typeof SETTINGS | null>(null);
   const { busy, error, run } = useTask();
+  const leaving = useTask();
   const makeLink = (path: string, about: string) => run(async () => {
     const r = await call<{ path: string }>("POST", path);
     setLink({ url: location.origin + r.path, about });
@@ -45,7 +48,9 @@ export function HousePage() {
               <li key={s}><button className="row" onClick={() => setSetting(s)}><span>{SETTINGS[s].title}</span><Icon name="next" /></button></li>
             ))}
           </ul>
-          <button className="text" onClick={() => void call("POST", "/logout").finally(() => location.assign("/"))}>Sign out</button>
+          <DeviceReminders />
+          <button className="text" disabled={leaving.busy} onClick={() => leaving.run(signOut)}>Sign out</button>
+          <ErrorNote>{leaving.error}</ErrorNote>
         </section>
       </div>
       {setting && <Dialog title={SETTINGS[setting].title} onClose={() => setSetting(null)}>{SETTINGS[setting].form}</Dialog>}
@@ -62,6 +67,37 @@ export function HousePage() {
         </Dialog>
       )}
     </>
+  );
+}
+
+async function signOut() {
+  // Only the server can end a sign-in, and that ends its reminders too.
+  await call("POST", "/logout").catch((e) => {
+    if (!(e instanceof ApiError) || e.status !== 401) throw new Error("Hearth can't be reached, so you're still signed in. Try again when you're connected.");
+  });
+  forget();
+  location.assign("/");
+}
+
+function DeviceReminders() {
+  const { house } = useHouse();
+  const [on, setOn] = useState<boolean | null>(null);
+  const { busy, error, run } = useTask();
+  const problem = whyNot();
+  useEffect(() => { void isOn().then(setOn, () => setOn(false)); }, []);
+  if (problem) return <small>{problem}</small>;
+  const change = (to: boolean) => run(async () => {
+    if (!to) { await turnOff(); return setOn(false); }
+    await turnOn();
+    setOn(true);
+    await call("POST", "/push/test");
+  });
+  return (
+    <div className="device">
+      <label className="switch"><span>Remind me on this device</span><input type="checkbox" role="switch" checked={!!on} aria-checked={!!on} disabled={on === null || busy} onChange={(e) => change(e.target.checked)} /></label>
+      {on && <small>Your chores and low supplies, once a day at {String(house.reminderHour).padStart(2, "0")}:00 house time.{house.me.ntfyTopic && " You also get these through ntfy, so you may want only one of them."}</small>}
+      <ErrorNote>{error}</ErrorNote>
+    </div>
   );
 }
 
@@ -143,7 +179,7 @@ function YourSettings() {
         <Field label="Venmo username"><input {...plain} value={pay.venmo} onChange={(e) => setPay({ ...pay, venmo: e.target.value })} /></Field>
         <Field label="Zelle email or US phone"><input {...plain} value={pay.zelle} onChange={(e) => setPay({ ...pay, zelle: e.target.value })} /></Field>
       </fieldset>
-      <Field label="Reminders by ntfy" hint={`Enter the topic you follow on ${server} in the ntfy app. Pick one nobody could guess. Leave it empty for no reminders.`}>
+      <Field label="Reminders by ntfy" hint={`Enter the topic you follow on ${server} in the ntfy app. Pick one nobody could guess. Leave it empty if you don't use ntfy.`}>
         <input maxLength={64} autoComplete="off" autoCapitalize="none" spellCheck={false} value={topic} onChange={(e) => setTopic(e.target.value)} />
       </Field>
       {house.me.ntfyTopic && (

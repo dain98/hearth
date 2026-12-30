@@ -150,6 +150,42 @@ test("an overdue fortnightly chore survives an edit that's undone", async ({ pag
   await expect(page.getByRole("row", { name: /Oven clean/ }).getByRole("button", { name: /, late$/ })).toBeVisible();
 });
 
+test("without a connection, the last version of the house still opens, until signing out", async ({ page, context }) => {
+  await fillHouse(context.request);
+  await page.goto("/money");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("You owe $21.81");
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; while (!(await caches.match("/"))) await new Promise((r) => setTimeout(r, 50)); });
+  await context.setOffline(true);
+  await page.goto("/supplies");
+  await expect(page.getByRole("status")).toContainText("You're seeing the last version that loaded.");
+  await expect(page.getByRole("button", { name: "Edit Toilet roll" })).toBeVisible();
+  await page.getByRole("link", { name: "House", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("alert")).toContainText("you're still signed in");
+  await context.setOffline(false);
+
+  // Another tab's reply arrives after this one has signed out.
+  const other = await context.newPage();
+  await other.goto("/money");
+  await expect(other.getByRole("heading", { level: 1 })).toHaveText("You owe $21.81");
+  // Held back inside the page, because Playwright can't do it in WebKit once there's a service worker.
+  await other.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await real(...args);
+      if (String(args[0]).endsWith("/api/house")) await new Promise((r) => { addEventListener("release", r, { once: true }); Object.assign(window, { held: true }); });
+      return res;
+    };
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await other.waitForFunction(() => "held" in window);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await other.evaluate(() => dispatchEvent(new Event("release")));
+  await other.waitForTimeout(300);
+  expect(await page.evaluate(() => localStorage.getItem("house"))).toBeNull();
+});
+
 test("part of a debt can be paid", async ({ page, context }) => {
   await fillHouse(context.request);
   await page.goto("/money");

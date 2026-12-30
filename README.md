@@ -20,6 +20,8 @@ docker compose pull && docker compose up -d
 
 There's also an [Android app](https://github.com/dain98/hearth-android), with receipt scanning from the Share menu and its own reminders.
 
+On an iPhone, open Hearth in Safari and tap **Share**, then **Add to Home Screen**. It gets its own icon, opens full screen, and still shows the last version of the house when you're offline. Sign in again the first time you open it from there. Other browsers can install it too.
+
 To reach Hearth from outside your network, put it behind a reverse proxy with HTTPS that sends `X-Forwarded-Proto`.
 
 One copy of Hearth is one house. For another, repeat this in a different folder with `HEARTH_PORT` set, and give each house its own hostname: browsers share sign-ins between ports.
@@ -44,7 +46,10 @@ If you build the service yourself instead, attach a volume at `/data`, set the h
 | `HEARTH_NTFY_URL` | `https://ntfy.sh` | [ntfy](https://ntfy.sh) server for reminders |
 | `HEARTH_NTFY_TOKEN` | | Access token, if that server needs one |
 
-Reminders are off until a housemate enters an ntfy topic on the House page. Anyone who knows a topic on a public ntfy server can read it, so pick one that can't be guessed.
+Reminders are off until a housemate turns them on, in one of two ways:
+
+- **On the device itself:** open House and switch on "Remind me on this device". Hearth has to be at an `https://` address, and on an iPhone it has to be opened from the home screen (iOS 16.4 or newer). The server sends them through the browser maker's push service, such as Apple's, encrypted so that only the device can read them.
+- **Through ntfy:** enter a topic under House, in "You and how you get paid". Anyone who knows a topic on a public ntfy server can read it, so pick one that can't be guessed.
 
 ## How it behaves
 

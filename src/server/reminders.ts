@@ -1,6 +1,7 @@
 import { addDays, localNow } from "../shared/dates.ts";
 import type { Db } from "./db.ts";
 import { getChores, houseRow, postBills, runningLowOn } from "./house.ts";
+import { devicesOf, sendPush } from "./push.ts";
 
 export type Ntfy = { url: string; token?: string };
 
@@ -26,22 +27,26 @@ export function reminderFor(db: Db, memberId: number, date: string) {
   return [dueToday && `Due today: ${dueToday}`, missed && `Still to do: ${missed}`, low && `Running low: ${low}`].filter(Boolean).join("\n");
 }
 
-export async function sendReminders(db: Db, ntfy: Ntfy, now: Date) {
+export async function sendReminders(db: Db, ntfy: Ntfy, now: Date, post: typeof fetch = fetch) {
   const house = houseRow(db);
   if (!house) return;
   const { date, hour } = localNow(house.timezone, now);
   postBills(db, date);
   if (hour < house.reminder_hour) return;
-  const waiting = db.all<{ id: number; ntfy_topic: string }>(
-    "SELECT id, ntfy_topic FROM members WHERE active AND ntfy_topic IS NOT NULL AND (reminded_on IS NULL OR reminded_on < ?)", date,
+  const waiting = db.all<{ id: number; ntfy_topic: string | null }>(
+    "SELECT id, ntfy_topic FROM members WHERE active AND (reminded_on IS NULL OR reminded_on < ?)", date,
   );
   for (const m of waiting) {
+    const devices = devicesOf(db, m.id, now);
+    if (!m.ntfy_topic && !devices.length) continue;
     const message = reminderFor(db, m.id, date);
-    try {
-      if (message) await sendNtfy(ntfy, m.ntfy_topic, message);
-      db.run("UPDATE members SET reminded_on = ? WHERE id = ?", date, m.id);
-    } catch (e) {
-      console.error(`Reminder for housemate ${m.id} failed, will retry:`, e instanceof Error ? e.message : e);
-    }
+    const sent = !message ? [] : await Promise.allSettled([
+      ...(m.ntfy_topic ? [sendNtfy(ntfy, m.ntfy_topic, message)] : []),
+      ...devices.map((d) => sendPush(db, d, message, now, post)),
+    ]);
+    for (const s of sent) if (s.status === "rejected") console.error(`Reminder for housemate ${m.id} failed:`, s.reason instanceof Error ? s.reason.message : s.reason);
+    // One that arrived is enough: trying again would repeat it. If none did, the next run tries again.
+    if (sent.length && sent.every((s) => s.status === "rejected")) continue;
+    db.run("UPDATE members SET reminded_on = ? WHERE id = ?", date, m.id);
   }
 }

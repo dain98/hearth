@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createECDH, verify, createPublicKey } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtempSync } from "node:fs";
@@ -11,13 +12,14 @@ import { createApp } from "../src/server/app.ts";
 import { listModels, pickModels } from "../src/server/vision.ts";
 import { Db, migrations } from "../src/server/db.ts";
 import { snapshot } from "../src/server/house.ts";
+import { encrypt } from "../src/server/push.ts";
 import { reminderFor, sendReminders } from "../src/server/reminders.ts";
 
 // 2026-12-28 is a Monday.
-function start(setupCode?: string) {
+function start(setupCode?: string, post?: typeof fetch) {
   const db = new Db(":memory:");
   const clock = { now: new Date("2026-12-28T12:00:00Z") };
-  const app = createApp(db, { ntfy: { url: "http://127.0.0.1:1" }, setupCode, clock: () => clock.now });
+  const app = createApp(db, { ntfy: { url: "http://127.0.0.1:1" }, setupCode, clock: () => clock.now, post });
   const client = () => {
     let cookie = "";
     return async (method: string, path: string, body?: unknown) => {
@@ -29,8 +31,8 @@ function start(setupCode?: string) {
   return { db, app, clock, client, on: (date: string) => { clock.now = new Date(`${date}T12:00:00Z`); } };
 }
 
-async function household() {
-  const h = start();
+async function household(post?: typeof fetch) {
+  const h = start(undefined, post);
   const priya = h.client(), theo = h.client();
   assert.equal((await priya("POST", "/setup", { houseName: "Alder", currency: "GBP", timezone: "UTC", name: "Priya", color: "#edbd45", password: "password1" })).status, 200);
   const join = async (as: typeof theo, name: string, color: string) => {
@@ -43,6 +45,61 @@ async function household() {
 }
 const who = (h: House, chore = 0) => h.chores[chore]!.weeks.map((w) => w.map((t) => t.memberId).join("+"));
 const chore = (over = {}) => ({ name: "Bins", schedule: { kind: "week", every: 1, days: [2] }, turnBy: "time", rotation: [1, 2], ...over });
+
+test("notifications are encrypted as in RFC 8291's example", () => {
+  const keys = createECDH("prime256v1");
+  keys.setPrivateKey(Buffer.from("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw", "base64url"));
+  const browser = { endpoint: "", p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" };
+  assert.equal(
+    encrypt("When I grow up, I want to be a watermelon", browser, keys, Buffer.from("DGv6ra1nlYgDCS1FRnbzlw", "base64url")).toString("base64url"),
+    "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
+  );
+});
+
+test("reminders go once to each signed-in device, and stop when it signs out", async () => {
+  const sent: { url: string; headers: Record<string, string> }[] = [];
+  let answer = (_url: string) => 201;
+  const post = (async (url: string, init: { headers: Record<string, string> }) => {
+    sent.push({ url, headers: init.headers });
+    return new Response(null, { status: answer(url) });
+  }) as unknown as typeof fetch;
+  const { db, client, priya, clock } = await household(post);
+  const phone = client();
+  await phone("POST", "/login", { name: "Priya", password: "password1" });
+  const at = (name: string) => ({ endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" } });
+  for (const endpoint of ["http://web.push.apple.com/x", "https://127.0.0.1/x", "https://web.push.apple.com.evil.test/x", "https://evilpush.apple.com/x", "https://web.push.apple.com:8443/x"]) {
+    assert.equal((await phone("PUT", "/push", { ...at(""), endpoint })).status, 400, endpoint);
+  }
+  assert.equal((await phone("POST", "/push/test", {})).status, 400, "it isn't on yet");
+  const { key } = (await phone("GET", "/push")).data;
+  assert.equal((await phone("GET", "/push")).data.key, key, "the house keeps its key");
+  assert.equal((await phone("PUT", "/push", at("phone"))).status, 200);
+  assert.equal((await phone("GET", "/push")).data.endpoint, "https://web.push.apple.com/phone");
+  assert.equal((await priya("GET", "/push")).data.endpoint, null, "each sign-in turns on its own");
+  assert.equal((await priya("PUT", "/push", at("laptop"))).status, 200);
+  assert.equal((await phone("POST", "/push/test", {})).status, 200);
+  assert.deepEqual(sent.map((s) => s.url), ["https://web.push.apple.com/phone"]);
+
+  const [, token, k] = /^vapid t=(.+), k=(.+)$/.exec(sent[0]!.headers.authorization!)!;
+  assert.equal(k, key);
+  const [header, claims, signature] = token!.split(".");
+  assert.equal(JSON.parse(Buffer.from(claims!, "base64url").toString()).aud, "https://web.push.apple.com");
+  const point = Buffer.from(key, "base64url");
+  const jwk = { kty: "EC", crv: "P-256", x: point.subarray(1, 33).toString("base64url"), y: point.subarray(33).toString("base64url") };
+  assert.ok(verify("sha256", Buffer.from(`${header}.${claims}`), { key: createPublicKey({ format: "jwk", key: jwk }), dsaEncoding: "ieee-p1363" }, Buffer.from(signature!, "base64url")));
+
+  await priya("POST", "/chores", chore({ schedule: { kind: "week", every: 1, days: [0, 1, 2, 3, 4, 5, 6] }, rotation: [1] }));
+  const evening = async (time: string) => { sent.length = 0; clock.now = new Date(`${time}:00Z`); await sendReminders(db, { url: "http://127.0.0.1:1" }, clock.now, post); return sent.map((s) => s.url.split("/").pop()).sort(); };
+  answer = () => 500;
+  assert.deepEqual(await evening("2026-12-28T18:00"), ["laptop", "phone"]);
+  answer = (url) => (url.endsWith("laptop") ? 410 : 201);
+  assert.deepEqual(await evening("2026-12-28T18:01"), ["laptop", "phone"], "nothing arrived, so it tries again");
+  assert.deepEqual(await evening("2026-12-28T18:02"), [], "one arrived, so it doesn't repeat it");
+  answer = () => 201;
+  assert.deepEqual(await evening("2026-12-29T18:00"), ["phone"], "a browser that's gone is forgotten");
+  await phone("POST", "/logout", {});
+  assert.deepEqual(await evening("2026-12-30T18:00"), []);
+});
 
 test("the API is closed without a session, and setup runs once", async () => {
   const { client, app } = await household();
