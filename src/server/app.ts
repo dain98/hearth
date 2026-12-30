@@ -373,7 +373,10 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     return c.json({});
   });
 
-  app.post("/api/invites", (c) => c.json({ path: createInvite(db, null, clock().getTime()) }));
+  app.post("/api/invites", (c) => {
+    needHost(c);
+    return c.json({ path: createInvite(db, null, clock().getTime()) });
+  });
 
   app.post("/api/members/:id/reset", (c) => {
     needHost(c);

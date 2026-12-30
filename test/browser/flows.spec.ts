@@ -110,6 +110,17 @@ test("people in a chore can be dragged, moved by keyboard and slid away", async 
   await expect(rows).toHaveCount(2);
 });
 
+test("only the host is offered to invite someone", async ({ page, context }) => {
+  await fillHouse(context.request);
+  const invite = page.getByRole("button", { name: "Invite housemate" });
+  await page.goto("/house");
+  await expect(invite).toBeVisible();
+  await context.request.post("/api/login", { data: { name: "Allen", password: "password1" } });
+  await page.goto("/house");
+  await expect(page.getByRole("listitem").filter({ hasText: "Allen" })).toBeVisible();
+  await expect(invite).toHaveCount(0);
+});
+
 test("a receipt photo fills in the shop, total and date", async ({ page, context }) => {
   await fillHouse(context.request);
   await page.goto("/money");
