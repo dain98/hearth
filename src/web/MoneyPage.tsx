@@ -312,7 +312,7 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
   const isEqual = !expense || splitEqually(expense.amount, sharers, expense.payerId)
     .every((s) => expense.shares.find((x) => x.memberId === s.memberId)?.amount === s.amount);
   const [note, setNote] = useState(expense?.note ?? "");
-  const { currency } = house;
+  const [currency] = useState(house.currency);
   // Stored and hand-entered values belong to the user. Everything else comes from the latest photo.
   const [manualShop, setDescription] = useState(expense?.description);
   const [manualAmount, setAmount] = useState(expense ? moneyInput(expense.amount, currency) : undefined);
@@ -335,7 +335,7 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
     setFound("");
     const image = await openImage(file);
     setScanned(undefined);
-    if (!attach) setReceipt(undefined);
+    if (!attach) setReceipt((current) => current === null ? null : undefined);
     try {
       let problem = "";
       let facts: ReceiptFacts | undefined;
@@ -343,7 +343,7 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
         const jpeg = toJpeg(shrink(image, 1600), 0.75);
         setReceipt(jpeg);
         if (provider) {
-          facts = await request<ReceiptFacts>("POST", "/receipts/read", { image: jpeg, provider }).catch((e: Error) => {
+          facts = await request<ReceiptFacts>("POST", "/receipts/read", { image: jpeg, provider, currency }).catch((e: Error) => {
             problem = `${e.message} The built-in reader was used instead. `;
             return undefined;
           });
@@ -380,12 +380,19 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
   const involved = expense ? [expense.payerId, ...sharers] : [];
   const split = useSplit({ amount, shares: expense?.shares, start: isEqual ? "equal" : "exact", include: involved, payer: <MemberSelect label="Who paid?" value={payerId} onChange={setPayerId} include={involved} /> });
   const image = receipt ? `data:image/jpeg;base64,${receipt}` : receipt === undefined && expense?.hasReceipt ? `/api/expenses/${expense.id}/receipt` : null;
+  if (currency !== house.currency) {
+    return (
+      <Dialog title={expense ? "Edit expense" : "Add expense"} onClose={onClose}>
+        <p role="alert">The house currency changed from {currency} to {house.currency}. Reopen the expense and check the amount.</p>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog title={expense ? "Edit expense" : "Add expense"} onClose={onClose}>
       <form onSubmit={onSubmit(async () => {
         if (split.changed || pending || scan.busy) return;
-        const data = { description, note, amount: readMoney(amount, currency), date, payerId, split: split.read(), members: split.members, receipt };
+        const data = { description, note, amount: readMoney(amount, currency), currency, date, payerId, split: split.read(), members: split.members, receipt };
         if (expense) await act("PUT", `/expenses/${expense.id}`, data, { revision: expense.revision });
         else await act("POST", "/expenses", data, { key: key() });
         onClose();

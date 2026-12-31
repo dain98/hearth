@@ -536,6 +536,9 @@ test("changing the house currency keeps every number, and is refused where it co
   const { priya, house } = await household();
   const settings = (currency: string) => priya("PUT", "/house", { name: "Alder", timezone: "UTC", reminderHour: 18, currency });
   assert.equal((await settings("KRW")).status, 200);
+  const draft = { description: "Shop", currency: "GBP", amount: 1234, payerId: 1, date: "2026-12-28", split: { equally: [1, 2] } };
+  assert.equal((await priya("POST", "/expenses", draft)).status, 409);
+  assert.deepEqual((await house()).expenses, []);
   assert.equal((await settings("GBP")).status, 200);
   await priya("POST", "/expenses", { description: "Shop", amount: 1001, payerId: 1, date: "2026-12-28", split: { equally: [1, 2] } });
   const before = (await house()).expenses;
@@ -644,6 +647,8 @@ test("a vision model reads receipts, its key stays on the server, and never foll
     const saved = await priya("PUT", "/house/vision", { url: `${base}/chat/completions`, model: "m", key: "secret" });
     assert.deepEqual(saved.data.vision, { url: base, model: "m", hasKey: true });
     assert.ok(!JSON.stringify(await house()).includes("secret"));
+    assert.equal((await theo("POST", "/receipts/read", { image: jpeg, provider: base, currency: "JPY" })).status, 409);
+    assert.equal(seen.length, 0);
 
     says('<think>{"total": "9"}</think>\n```json\n{"shop": "Tesco", "total": "1204.50", "date": "2026-12-24"}\n```');
     assert.deepEqual((await read()).data, { shop: "Tesco", amount: 120450, date: "2026-12-24" });

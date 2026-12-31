@@ -141,8 +141,8 @@ async function configureReader(api: APIRequestContext, url: string) {
   await expect(response).toBeOK();
 }
 
-const photo = async (page: Page) => {
-  const png = await page.evaluate(() => {
+const photo = async (page: Page, total = "12.00") => {
+  const png = await page.evaluate((total) => {
     const canvas = Object.assign(document.createElement("canvas"), { width: 500, height: 200 });
     const c = canvas.getContext("2d")!;
     c.fillStyle = "white";
@@ -150,9 +150,9 @@ const photo = async (page: Page) => {
     c.fillStyle = "black";
     c.font = "30px monospace";
     c.fillText("CORNER STORE", 30, 60);
-    c.fillText("TOTAL     $12.00", 30, 140);
+    c.fillText(`TOTAL     $${total}`, 30, 140);
     return canvas.toDataURL().split(",")[1]!;
-  });
+  }, total);
   return { name: "shop.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") };
 };
 
@@ -184,6 +184,51 @@ for (const phone of [false, true]) {
     expect(uploads).toEqual([]);
   });
 }
+
+test("a change to JPY can't turn scanned cents into yen", async ({ page, context }) => {
+  const api = context.request;
+  await expect(await api.post("/api/setup", {
+    data: { houseName: "Alder", currency: "USD", timezone: "UTC", name: "Dain", color: "#edbd45", password: "password1" },
+  })).toBeOK();
+  await page.goto("/money");
+  await page.locator(".page-head input[type=file]").setInputFiles(await photo(page, "12.34"));
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Amount (USD)")).toHaveValue("12.34", { timeout: 20_000 });
+  await expect(await api.put("/api/house", {
+    headers: host, data: { name: "Alder", currency: "JPY", timezone: "UTC", reminderHour: 18 },
+  })).toBeOK();
+  await refresh(page);
+  await expect(dialog.getByRole("alert")).toContainText("USD to JPY");
+  await expect(dialog.getByRole("button", { name: "Add expense" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Add expense" }).click();
+  await expect(dialog.getByLabel("Amount (JPY)")).toHaveValue("");
+  expect((await (await api.get("/api/house")).json()).expenses).toEqual([]);
+});
+
+test("reading locally after Remove photo keeps the saved receipt removed", async ({ page, context }) => {
+  const api = context.request;
+  await fillHouse(api);
+  await configureReader(api, "https://reader.invalid/v1");
+  const receipt = await page.evaluate(() => document.createElement("canvas").toDataURL("image/jpeg").split(",")[1]!);
+  const { today } = await (await api.get("/api/house")).json();
+  await expect(await api.post("/api/expenses", {
+    headers: { ...host, "Idempotency-Key": randomUUID() },
+    data: { description: "Lunch", amount: 1200, payerId: 1, date: today, receipt, split: { equally: [1, 2] } },
+  })).toBeOK();
+  await page.goto("/money");
+  await page.getByRole("button", { name: /Lunch/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Remove photo" }).click();
+  await dialog.locator("input[type=file]").setInputFiles(await photo(page));
+  await dialog.getByRole("button", { name: "Read on this device only" }).click();
+  await expect(dialog.getByRole("status")).toContainText(/total/, { timeout: 20_000 });
+  await expect(dialog.getByRole("img", { name: "Receipt" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Save expense" }).click();
+  await expect(dialog).toBeHidden();
+  const house: House = await (await api.get("/api/house")).json();
+  expect(house.expenses.find((e) => e.description === "Lunch")?.hasReceipt).toBe(false);
+});
 
 test("a receipt is only sent for reading by the service named at consent", async ({ page, context }) => {
   await fillHouse(context.request);

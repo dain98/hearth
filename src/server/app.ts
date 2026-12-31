@@ -44,7 +44,7 @@ const visionService = z.object({
   key: z.string().trim().max(400).regex(/^[\x21-\x7e]*$/, "That API key has characters it can't have. Copy it again.").optional(),
 });
 const visionInput = visionService.extend({ model: text("The model's name", 120) });
-const scanInput = z.object({ image: photo(5_500_000).pipe(z.string("Send a photo.")), provider: z.string(), sample: z.boolean().default(false) });
+const scanInput = z.object({ image: photo(5_500_000).pipe(z.string("Send a photo.")), provider: z.string(), currency: currency.optional(), sample: z.boolean().default(false) });
 const meInput = z.object({
   // Optional, because a tab left open from before names could be changed doesn't send it.
   name: person.shape.name.optional(),
@@ -72,7 +72,7 @@ const split = z.union([z.object({ equally: ids }), z.object({ exactly: shares })
 /** Left out by pages opened before notes existed, which mustn't clear one. */
 const moneyNote = z.string().trim().max(500, "The note is too long.").optional();
 const expenseInput = z.object({
-  description: text("The description"), note: moneyNote, amount, payerId: id, date, receipt: photo(5_500_000), split, members: ids.optional(),
+  description: text("The description"), note: moneyNote, amount, payerId: id, date, receipt: photo(5_500_000), split, members: ids.optional(), currency: currency.optional(),
 });
 /** `after` is the ledger number on the sender's screen when they started. */
 const paymentInput = z.object({ from: id, to: id, amount, after: id });
@@ -351,9 +351,13 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     db.run("UPDATE house SET vision_url = NULL, vision_model = NULL, vision_key = NULL");
     return state(c);
   });
+  const checkCurrency = (expected: string | undefined, current: string) => {
+    if (expected && expected !== current) throw fail(409, `The house currency changed to ${current}. Reopen the expense and check the amount.`);
+  };
   app.post("/api/receipts/read", async (c) => {
-    const { image, provider, sample } = await read(c, scanInput);
+    const { image, provider, sample, currency } = await read(c, scanInput);
     const h = house.houseRow(db)!;
+    checkCurrency(currency, h.currency);
     if (!h.vision_url || provider !== h.vision_url) throw fail(409, "Receipt scanning settings changed. Check the service before scanning again.");
     // The sample's total has no decimals, so it's read the same way in any currency.
     const facts = await readReceipt({ url: h.vision_url, model: h.vision_model!, key: h.vision_key }, image, sample ? "JPY" : h.currency, now()).catch((e: Error) => {
@@ -507,7 +511,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     return shares;
   };
   const writeExpense = (c: Context<Env>, input: z.output<typeof expenseInput>, expenseId?: number) => {
-    const { split, receipt, members, ...e } = input;
+    const { split, receipt, members, currency, ...e } = input;
+    checkCurrency(currency, house.houseRow(db)!.currency);
     sameMembers(members);
     const shares = readShares(split, e.amount, e.payerId);
     const before = expenseId === undefined ? null : capture(db, expenseId);
