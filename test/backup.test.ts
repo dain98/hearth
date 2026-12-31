@@ -66,7 +66,7 @@ test("online backup includes committed WAL changes; offline restore keeps the ne
     db.close();
   }
   const message = run("restore", copy);
-  const previous = join(dir, readdirSync(dir).find((file) => file.includes("before-restore"))!);
+  const previous = join(dir, readdirSync(dir).find((file) => file.includes("before-restore"))!, "house.db");
   assert.ok(message.includes(previous));
   assert.equal(name(previous), "Since backup");
   assert.equal(name(path), "At backup");
@@ -81,6 +81,20 @@ test("online backup includes committed WAL changes; offline restore keeps the ne
   } finally {
     restored.close();
   }
+});
+
+test("restore preserves an unreadable live database and its sidecars without giving them to SQLite", (t) => {
+  const { path, dir, run, copy } = workspace(t);
+  house(copy).close();
+  const suffixes = ["", "-wal", "-shm", "-journal"];
+  for (const suffix of suffixes) writeFileSync(path + suffix, `damaged database${suffix}`);
+  run("restore", copy);
+  const previous = join(dir, readdirSync(dir).find((file) => file.includes("before-restore"))!, "house.db");
+  for (const suffix of suffixes) {
+    assert.equal(readFileSync(previous + suffix, "utf8"), `damaged database${suffix}`);
+    if (suffix) assert.equal(existsSync(path + suffix), false);
+  }
+  assert.equal(name(path), "Alder");
 });
 
 test("restore migrates a private copy into an empty location without changing the backup", (t) => {

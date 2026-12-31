@@ -202,13 +202,40 @@ export const migrations = [
   `,
   revisions,
   historyMigration,
+  "CREATE INDEX payments_by_payer ON expenses(payer_id, amount) WHERE is_payment",
 ];
+
+// The lock belongs to the path rather than to the database being replaced.
+// Every file-backed Hearth connection holds a shared lock until it closes.
+export function lockHouse(path: string, restoring: boolean) {
+  mkdirSync(dirname(path), { recursive: true });
+  const lock = new DatabaseSync(`${path}.lock`);
+  try {
+    lock.exec(restoring ? "BEGIN EXCLUSIVE" : "BEGIN; SELECT 1 FROM sqlite_schema");
+    return lock;
+  } catch (e) {
+    lock.close();
+    throw new Error("Stop Hearth and any other house commands before restoring.", { cause: e });
+  }
+}
 
 export class Db {
   readonly #db: DatabaseSync;
+  readonly #lock?: DatabaseSync;
   constructor(path: string) {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-    this.#db = new DatabaseSync(path);
+    if (path !== ":memory:") this.#lock = lockHouse(path, false);
+    let connection: DatabaseSync | undefined;
+    try {
+      connection = new DatabaseSync(path);
+      this.#db = connection;
+      this.#migrate();
+    } catch (e) {
+      connection?.close();
+      this.#lock?.close();
+      throw e;
+    }
+  }
+  #migrate() {
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000");
     const { user_version } = this.get<{ user_version: number }>("PRAGMA user_version")!;
     for (let v = user_version; v < migrations.length; v++) {
@@ -226,6 +253,7 @@ export class Db {
   }
   close() {
     this.#db.close();
+    this.#lock?.close();
   }
   get<T>(sql: string, ...args: SQLInputValue[]) {
     return this.#db.prepare(sql).get(...args) as T | undefined;

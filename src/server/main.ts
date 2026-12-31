@@ -4,7 +4,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createApp } from "./app.ts";
 import { createInvite } from "./auth.ts";
-import { lockHouse, manageData } from "./backup.ts";
+import { manageData } from "./backup.ts";
 import { Db } from "./db.ts";
 import { houseRow } from "./house.ts";
 import { sendReminders } from "./reminders.ts";
@@ -30,7 +30,6 @@ if (command && command !== "reset-password") {
   process.exit(0);
 }
 
-lockHouse(path, false);
 const db = new Db(path);
 
 if (command === "reset-password") {

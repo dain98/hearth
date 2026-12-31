@@ -1,25 +1,11 @@
 import {
-  chmodSync, constants, copyFileSync, createWriteStream, existsSync, linkSync, lstatSync,
-  mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync,
+  chmodSync, createWriteStream, existsSync, linkSync, lstatSync,
+  mkdtempSync, realpathSync, renameSync, rmSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
-import { Db, migrations } from "./db.ts";
-
-// A separate SQLite lock survives replacing the house file, but not a process crash.
-export function lockHouse(path: string, restoring: boolean) {
-  if (path === ":memory:") return;
-  mkdirSync(dirname(path), { recursive: true });
-  const lock = new DatabaseSync(`${path}.lock`);
-  try {
-    lock.exec(restoring ? "BEGIN EXCLUSIVE" : "BEGIN; SELECT 1 FROM sqlite_schema");
-  } catch (e) {
-    lock.close();
-    throw new Error("Stop Hearth and any other house commands before restoring.", { cause: e });
-  }
-  process.once("exit", () => lock.close());
-}
+import { Db, lockHouse, migrations } from "./db.ts";
 
 function schema(db: DatabaseSync) {
   return db.prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name").all()
@@ -48,7 +34,7 @@ function checkCopy(path: string) {
         (SELECT sum(amount) FROM shares WHERE expense_id = e.id)`).get()) {
       throw new Error("An expense doesn't match its shares.");
     }
-    if (version === migrations.length && db.prepare(`
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'balances'").get() && db.prepare(`
       WITH totals AS (
         SELECT member_id, sum(delta) AS amount FROM (
           SELECT payer_id AS member_id, amount AS delta FROM expenses
@@ -112,35 +98,42 @@ function* exportHouse(db: DatabaseSync) {
   yield "\n}\n";
 }
 
+const sidecars = ["-wal", "-shm", "-journal"];
+
 function checkSidecars(path: string) {
-  if (["-wal", "-shm", "-journal"].some((suffix) => existsSync(path + suffix))) {
+  if (sidecars.some((suffix) => lstatSync(path + suffix, { throwIfNoEntry: false }))) {
     throw new Error(`There are still SQLite files beside ${path}. Keep them together and choose a clean destination.`);
   }
 }
 
 function replaceHouse(path: string, copy: string) {
-  let rollback: string | undefined;
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat) {
-    if (!stat.isFile() || stat.nlink !== 1) throw new Error("Restore to a regular database file, not a link.");
-    // Checkpoint a stopped server's WAL and refuse to replace a database still open in WAL mode.
-    const old = new DatabaseSync(path);
-    try {
-      old.exec("PRAGMA journal_mode = DELETE");
-    } finally {
-      old.close();
+  // Under the exclusive house lock, archive the files as-is. Even opening a corrupt
+  // database with SQLite can change its journal or leave recovery impossible.
+  const present = ["", ...sidecars].filter((suffix) => {
+    const stat = lstatSync(path + suffix, { throwIfNoEntry: false });
+    if (!stat) return false;
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error("Restore to regular database files, not links.");
+    return true;
+  });
+  if (!present.length) return renameSync(copy, path);
+
+  const rollback = join(mkdtempSync(`${path}.before-restore-`), "house.db");
+  const moved: string[] = [];
+  try {
+    // Keep the old main file in place until the atomic replacement.
+    if (present.includes("")) linkSync(path, rollback);
+    for (const suffix of present) {
+      if (!suffix) continue;
+      renameSync(path + suffix, rollback + suffix);
+      moved.push(suffix);
     }
-    checkSidecars(path);
-    rollback = `${path}.before-restore-${Date.now()}.db`;
-    const saved = join(dirname(copy), "previous.db");
-    copyFileSync(path, saved, constants.COPYFILE_FICLONE);
-    chmodSync(saved, 0o600);
-    linkSync(saved, rollback);
-  } else {
-    checkSidecars(path);
+    renameSync(copy, path);
+  } catch (e) {
+    for (const suffix of moved) renameSync(rollback + suffix, path + suffix);
+    rmSync(rollback, { force: true });
+    throw e;
   }
-  renameSync(copy, path);
-  if (rollback) console.log(`Previous database saved to ${rollback}`);
+  console.log(`Previous database files saved under ${dirname(rollback)} (${rollback})`);
 }
 
 export async function manageData(path: string, command: "backup" | "restore" | "export", file: string) {
@@ -151,10 +144,11 @@ export async function manageData(path: string, command: "backup" | "restore" | "
   }
   const destination = restoring ? path : file;
   if (!restoring && existsSync(file)) throw new Error(`Won't overwrite ${file}. Choose a new file.`);
-  lockHouse(path, restoring);
-  const folder = mkdtempSync(join(dirname(destination), ".hearth-"));
-  const copy = join(folder, "copy");
+  const lock = lockHouse(path, restoring);
+  let folder: string | undefined;
   try {
+    folder = mkdtempSync(join(dirname(destination), ".hearth-"));
+    const copy = join(folder, "copy");
     const source = new DatabaseSync(restoring ? file : path, { readOnly: true });
     try {
       if (command === "export") await pipeline(exportHouse(source), createWriteStream(copy, { mode: 0o600 }));
@@ -188,6 +182,7 @@ export async function manageData(path: string, command: "backup" | "restore" | "
     }
     console.log(`${restoring ? "Restored" : "Saved"} ${destination}`);
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    lock.close();
+    if (folder) rmSync(folder, { recursive: true, force: true });
   }
 }

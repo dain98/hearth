@@ -889,6 +889,24 @@ test("spending pages preserve totals across same-day entries and conditional ref
   assert.equal((await priya("GET", url)).status, 409);
 });
 
+test("a replacement payment blocks a stale undo but an earlier identical payment doesn't", async () => {
+  const { priya, theo, house } = await household();
+  const payment = { from: 2, to: 1, amount: 600 };
+  await priya("POST", "/expenses", { description: "Shop", amount: 1200, payerId: 1, date: "2026-12-28", split: { equally: [2] } });
+  await priya("POST", "/payments", { ...payment, after: 1 });
+  await priya("POST", "/payments", { ...payment, after: 2 });
+  await priya("DELETE", "/expenses/3");
+  const [deleted] = (await priya("GET", "/history")).data.events;
+  assert.equal(deleted!.canUndo, true);
+  await theo("POST", "/payments", { ...payment, after: 3 });
+  assert.equal((await priya("GET", "/history")).data.events.find((e) => e.id === deleted!.id)!.canUndo, false);
+  assert.equal((await priya("POST", `/history/${deleted!.id}/undo`)).status, 409);
+  assert.deepEqual((await house()).transfers, []);
+  await theo("DELETE", "/expenses/4");
+  assert.equal((await priya("POST", `/history/${deleted!.id}/undo`)).status, 200);
+  assert.deepEqual((await house()).transfers, []);
+});
+
 test("a duplicate payment is caught even after an intervening deletion", async () => {
   const { priya, theo, house } = await household();
   const shop = { description: "Shop", amount: 1000, payerId: 1, date: "2026-12-28", split: { equally: [2] } };

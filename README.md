@@ -93,7 +93,7 @@ docker compose run --rm --no-deps -T hearth sh -c 'umask 077; cat >/tmp/restore.
 docker compose up -d hearth
 ```
 
-To restore a rollback copy that's already in the Docker volume, use `docker compose run --rm --no-deps hearth node dist/server.js restore /data/<filename>` in place of the middle command, using the printed path.
+To restore a rollback copy that's already in the Docker volume, use `docker compose run --rm --no-deps hearth node dist/server.js restore /data/<rollback-folder>/house.db` in place of the middle command, using the printed path. Keep the whole rollback folder together: any SQLite journal files are part of that copy. If the old database was corrupt, these files are for recovery, not a known-good backup.
 
 **Without Docker**, run these from a built checkout with the same `HEARTH_DB` as your server:
 

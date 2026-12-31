@@ -124,23 +124,36 @@ test("only the host is offered to invite someone", async ({ page, context }) => 
 test("a receipt photo fills in the shop, total and date", async ({ page, context }) => {
   await fillHouse(context.request);
   await page.goto("/money");
-  const photo = await page.evaluate(() => {
-    const year = new Date().getUTCFullYear() - 1;
+  const year = new Date().getUTCFullYear() - 1;
+  const receipt = (total: string, day: number) => page.evaluate(({ year, total, day }) => {
     const canvas = Object.assign(document.createElement("canvas"), { width: 700, height: 560 });
     const c = canvas.getContext("2d")!;
     c.fillStyle = "#fff";
     c.fillRect(0, 0, 700, 560);
     c.fillStyle = "#222";
     c.font = "26px monospace";
-    ["CORNER MARKET", `12/24/${year}`, "", "Milk              1.55", "Coffee beans      8.75", "Subtotal         10.30", "Tax               0.82", "TOTAL           $11.12"]
+    ["CORNER MARKET", `12/${day}/${year}`, "", "Milk              1.55", "Coffee beans      8.75", "Subtotal         10.30", "Tax               0.82", `TOTAL           $${total}`]
       .forEach((line, i) => c.fillText(line, 50, 70 + i * 52));
     return canvas.toDataURL("image/png").split(",")[1]!;
-  });
-  await page.locator(".page-head input[type=file]").setInputFiles({ name: "receipt.png", mimeType: "image/png", buffer: Buffer.from(photo, "base64") });
+  }, { year, total, day }).then((png) => ({ name: "receipt.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") }));
+  await page.locator(".page-head input[type=file]").setInputFiles(await receipt("11.12", 24));
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("status")).toContainText("Found a total of $11.12", { timeout: 30_000 });
   await expect(dialog.getByLabel("What was it for?")).toHaveValue("CORNER MARKET");
   await expect(dialog.getByLabel("Date")).toHaveValue(/-12-24$/);
+  const again = dialog.locator("input[type=file]");
+  await again.setInputFiles(await receipt("20.00", 25));
+  await expect(dialog.getByRole("status")).toContainText("$20.00");
+  await expect(dialog.getByLabel("Amount (USD)")).toHaveValue("20.00");
+  await expect(dialog.getByLabel("Date")).toHaveValue(`${year}-12-25`);
+  await dialog.getByLabel("Amount (USD)").fill("19");
+  await dialog.getByLabel("Date").fill(`${year}-12-21`);
+  await dialog.getByLabel("What was it for?").fill("My shop");
+  await again.setInputFiles(await receipt("11.12", 24));
+  await expect(dialog.getByRole("status")).toContainText("$11.12");
+  await expect(dialog.getByLabel("Amount (USD)")).toHaveValue("19");
+  await expect(dialog.getByLabel("Date")).toHaveValue(`${year}-12-21`);
+  await expect(dialog.getByLabel("What was it for?")).toHaveValue("My shop");
 });
 
 test("an overdue fortnightly chore survives an edit that's undone", async ({ page, context }) => {

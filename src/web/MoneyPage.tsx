@@ -311,11 +311,16 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
   const sharers = expense?.shares.map((s) => s.memberId) ?? everyone(house);
   const isEqual = !expense || splitEqually(expense.amount, sharers, expense.payerId)
     .every((s) => expense.shares.find((x) => x.memberId === s.memberId)?.amount === s.amount);
-  const [description, setDescription] = useState(expense?.description ?? "");
   const [note, setNote] = useState(expense?.note ?? "");
   const { currency } = house;
-  const [amount, setAmount] = useState(expense ? moneyInput(expense.amount, currency) : "");
-  const [date, setDate] = useState(expense?.date ?? house.today);
+  // Stored and hand-entered values belong to the user. Everything else comes from the latest photo.
+  const [manualShop, setDescription] = useState(expense?.description);
+  const [manualAmount, setAmount] = useState(expense ? moneyInput(expense.amount, currency) : undefined);
+  const [manualDate, setDate] = useState(expense?.date);
+  const [scanned, setScanned] = useState<ReceiptFacts>();
+  const description = manualShop ?? scanned?.shop ?? "";
+  const amount = manualAmount ?? (scanned?.amount ? moneyInput(scanned.amount, currency) : "");
+  const date = manualDate ?? scanned?.date ?? house.today;
   const [payerId, setPayerId] = useState(expense?.payerId ?? house.me.id);
   /** Base64 for a new photo, null once removed, undefined while unchanged. */
   const [receipt, setReceipt] = useState<string | null | undefined>();
@@ -329,6 +334,8 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
     setPending(null);
     setFound("");
     const image = await openImage(file);
+    setScanned(undefined);
+    if (!attach) setReceipt(undefined);
     try {
       let problem = "";
       let facts: ReceiptFacts | undefined;
@@ -349,10 +356,8 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
         });
         facts = readReceiptText(text, currency, house.today);
       }
-      const { shop, amount: total, date: when } = facts;
-      if (shop) setDescription((d) => d || shop);
-      if (when && !expense) setDate((d) => d === house.today ? when : d);
-      if (total) setAmount((a) => a || moneyInput(total, currency));
+      setScanned(facts);
+      const { amount: total } = facts;
       setFound(problem + (total ? `Found a total of ${money(total, currency)}. Check it against the receipt before saving.` : "Couldn't make out the total. Type the amount in instead."));
     } finally {
       image.close();

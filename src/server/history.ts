@@ -72,6 +72,13 @@ function readEvents(db: Db, rows: Row[]): HistoryEvent[] {
     const saved: RecordedExpense | null = after && JSON.parse(after);
     const canUndo = !!old && !event.undoOf && !!latest && revision === (saved?.revision ?? null)
       && currencyDigits(event.currency) === currencyDigits(currentCurrency)
+      // Another person may have re-entered the payment while it was missing.
+      // Match only still-live payments recorded after this deletion, including other restores.
+      && !(old.isPayment && !saved && db.get(`
+        SELECT 1 FROM expenses e JOIN shares s ON s.expense_id = e.id
+        WHERE e.is_payment AND e.payer_id = ? AND e.amount = ? AND s.member_id = ?
+          AND EXISTS (SELECT 1 FROM expense_history h WHERE h.expense_id = e.id AND h.id > ? AND h.after_json IS NOT NULL)`,
+        old.payerId, old.amount, old.shares[0]!.memberId, event.id))
       && departed.every(({ id, amount }) => {
         // Someone who left can move towards zero but not past it, in either direction.
         const next = amount + contribution(old, id) - contribution(saved, id);
