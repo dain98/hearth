@@ -154,7 +154,7 @@ export function readMoney(text: string, currency: string) {
 }
 
 /** A delete button that asks once more in place. */
-export function Remove({ label, confirm, path, onDone }: { label: string; confirm: string; path: string; onDone?: () => void }) {
+export function Remove({ label, confirm, path, revision, onDone }: { label: string; confirm: string; path: string; revision?: number; onDone?: () => void }) {
   const { act } = useHouse();
   const { busy, error, run } = useTask();
   const [asking, setAsking] = useState(false);
@@ -163,7 +163,7 @@ export function Remove({ label, confirm, path, onDone }: { label: string; confir
     <div className="confirm">
       <p>{confirm}</p>
       <div className="actions">
-        <button type="button" className="danger" disabled={busy} onClick={() => run(async () => { await act("DELETE", path); onDone?.(); })}>{label}</button>
+        <button type="button" className="danger" disabled={busy} onClick={() => run(async () => { await act("DELETE", path, undefined, { revision }); onDone?.(); })}>{label}</button>
         <button type="button" className="quiet" onClick={() => setAsking(false)}>Keep it</button>
       </div>
       <ErrorNote>{error}</ErrorNote>

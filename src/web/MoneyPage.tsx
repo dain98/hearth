@@ -4,14 +4,13 @@ import type { Transfer } from "../shared/money.ts";
 import { payOptions } from "../shared/pay.ts";
 import { readReceiptText, type ReceiptFacts } from "../shared/receipt.ts";
 import type { Bill, Expense, House } from "../shared/types.ts";
-import { call, useHouse, useTask } from "./api.ts";
+import { useHouse, useOperationKey, useTask } from "./api.ts";
 import { dayMonth, memberOf, money, moneyInput, monthYear, nameOf, parseMoney } from "./format.ts";
+import { History } from "./History.tsx";
 import { PercentSliders } from "./PercentSliders.tsx";
 import { openImage, shrink, toJpeg } from "./photo.ts";
 import { readText } from "./scan.ts";
 import { AddButton, CopyField, Dialog, ErrorNote, everyone, Field, Icon, MemberChecks, MemberSelect, MoneyField, PhotoButton, readMoney, Remove } from "./ui.tsx";
-
-const PAGE = 50;
 
 export function MoneyPage() {
   const { house } = useHouse();
@@ -24,12 +23,10 @@ export function MoneyPage() {
   const [listing, setListing] = useState(false);
   const [paying, setPaying] = useState(false);
   const [bill, setBill] = useState<Bill | "new" | null>(null);
-  const [shown, setShown] = useState(PAGE);
   const cash = (n: number) => money(n, house.currency);
   const scan = (file: File) => { setAdding(false); setPhoto(file); setExpense("new"); };
   const nextBill = house.bills.map((b) => b.nextOn).toSorted()[0];
   const balance = house.balances.find((b) => b.memberId === house.me.id)!.amount;
-  const months = Map.groupBy(house.expenses.slice(0, shown), (e) => monthYear(e.date));
 
   return (
     <>
@@ -44,32 +41,8 @@ export function MoneyPage() {
       </div>
       <div className="columns">
         <section>
-          <h2>Spending</h2>
-          {!house.expenses.length && <p>Nothing yet. Add the first thing someone paid for on everyone's behalf.</p>}
-          {[...months].map(([month, expenses]) => (
-            <div key={month}>
-              <h3>{month}</h3>
-              <ul className="rows">
-                {expenses.map((e) => {
-                  const mine = e.shares.find((s) => s.memberId === house.me.id)?.amount ?? 0;
-                  return (
-                    <li key={e.id}>
-                      <button className="row" onClick={() => setExpense(e)}>
-                        <time dateTime={e.date}>{dayMonth(e.date)}</time>
-                        <span>
-                          {e.isPayment ? `${nameOf(house, e.payerId)} paid ${e.shares[0]!.memberId === house.me.id ? "you" : memberOf(house, e.shares[0]!.memberId).name} back` : e.description}
-                          {!e.isPayment && <small>{nameOf(house, e.payerId)} paid, {!mine ? "none of it yours" : mine === e.amount ? "all yours" : `your share ${cash(mine)}`}</small>}
-                          {e.note && <small className="note">{e.note}</small>}
-                        </span>
-                        <b>{cash(e.amount)}</b>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
-          {house.expenses.length > shown && <button className="text" onClick={() => setShown(shown + PAGE)}>Show older spending</button>}
+          <div className="between"><h2>Spending</h2><History /></div>
+          <Spending key={`${house.me.id}:${house.version}`} onOpen={setExpense} />
         </section>
         <div>
           {house.transfers.length > 0 && (
@@ -119,6 +92,51 @@ export function MoneyPage() {
   );
 }
 
+/** A new house version starts a fresh list, including when an older page is still on its way. */
+function Spending({ onOpen }: { onOpen: (e: Expense) => void }) {
+  const { house, request } = useHouse();
+  const { busy, error, run } = useTask();
+  type Page = Pick<House, "expenses" | "moreExpenses">;
+  const [{ expenses, moreExpenses }, setPage] = useState<Page>(() => ({ expenses: house.expenses, moreExpenses: house.moreExpenses }));
+  if (!expenses.length) return <p>Nothing yet. Add the first thing someone paid for on everyone's behalf.</p>;
+
+  const older = () => run(async () => {
+    const last = expenses.at(-1)!;
+    const next = await request<Page>("GET", `/expenses?beforeDate=${last.date}&beforeId=${last.id}&version=${house.version}`);
+    setPage({ expenses: expenses.concat(next.expenses), moreExpenses: next.moreExpenses });
+  });
+  const months = Map.groupBy(expenses, (e) => monthYear(e.date));
+  return (
+    <>
+      {[...months].map(([month, items]) => (
+        <div key={month}>
+          <h3>{month}</h3>
+          <ul className="rows">
+            {items.map((e) => {
+              const mine = e.shares.find((s) => s.memberId === house.me.id)?.amount ?? 0;
+              return (
+                <li key={e.id}>
+                  <button className="row" onClick={() => onOpen(e)}>
+                    <time dateTime={e.date}>{dayMonth(e.date)}</time>
+                    <span>
+                      {e.isPayment ? `${nameOf(house, e.payerId)} paid ${e.shares[0]!.memberId === house.me.id ? "you" : memberOf(house, e.shares[0]!.memberId).name} back` : e.description}
+                      {!e.isPayment && <small>{nameOf(house, e.payerId)} paid, {!mine ? "none of it yours" : mine === e.amount ? "all yours" : `your share ${money(mine, house.currency)}`}</small>}
+                      {e.note && <small className="note">{e.note}</small>}
+                    </span>
+                    <b>{money(e.amount, house.currency)}</b>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+      {moreExpenses && <button className="text" disabled={busy} onClick={older}>{busy ? "Loading older spending…" : "Show older spending"}</button>}
+      <ErrorNote>{error}</ErrorNote>
+    </>
+  );
+}
+
 const whoPays = (house: House, t: Transfer) => `${nameOf(house, t.from)} ${t.from === house.me.id ? "pay" : "pays"} ${t.to === house.me.id ? "you" : memberOf(house, t.to).name}`;
 
 function Bills({ onOpen }: { onOpen: (b: Bill) => void }) {
@@ -142,8 +160,9 @@ type Settling = Transfer & { after: number };
 
 /** Ways to pay, for whoever owes it, and marking it as paid. */
 function SettleDialog({ transfer: t, onClose }: { transfer: Settling; onClose: () => void }) {
-  const { house, act } = useHouse();
+  const { house, act, fromCache } = useHouse();
   const { busy, error, run } = useTask();
+  const key = useOperationKey();
   const [zelle, setZelle] = useState(false);
   const payee = memberOf(house, t.to);
   const mine = t.from === house.me.id;
@@ -166,8 +185,10 @@ function SettleDialog({ transfer: t, onClose }: { transfer: Settling; onClose: (
           <CopyField label="Zelle email or phone" value={payee.zelle} />
         </>
       )}
-      {mine && current && !(payee.paypal || payee.venmo || payee.zelle) && <small>{payee.name} hasn't added PayPal, Venmo or Zelle yet.</small>}
-      <button className="quiet" disabled={busy} onClick={() => run(async () => { await act("POST", "/payments", t); onClose(); })}>Mark as paid</button>
+      {mine && current && !(payee.paypal || payee.venmo || payee.zelle) && (
+        <small>{fromCache ? "Connect to Hearth to see how to pay." : `${payee.name} hasn't added PayPal, Venmo or Zelle yet.`}</small>
+      )}
+      <button className="quiet" disabled={busy} onClick={() => run(async () => { await act("POST", "/payments", t, { key: key() }); onClose(); })}>Mark as paid</button>
       <ErrorNote>{error}</ErrorNote>
     </Dialog>
   );
@@ -178,7 +199,7 @@ function RecordPayment({ onClose }: { onClose: () => void }) {
   const { house, act } = useHouse();
   // What was on screen when this opened. The page refreshes underneath, which must not hide a duplicate.
   const [after] = useState(house.ledger);
-  const owing = house.balances.filter((b) => b.amount).map((b) => b.memberId);
+  const key = useOperationKey();
   // Both people come from the same suggestion, so that the money goes the right way.
   const [suggested] = useState(() => {
     const mine = house.transfers.find((t) => t.from === house.me.id) ?? house.transfers.find((t) => t.to === house.me.id) ?? house.transfers[0];
@@ -186,11 +207,15 @@ function RecordPayment({ onClose }: { onClose: () => void }) {
   });
   const [from, setFrom] = useState(suggested.from);
   const [to, setTo] = useState(suggested.to);
+  const owing = house.balances.filter((b) => b.amount || b.memberId === from || b.memberId === to).map((b) => b.memberId);
   const [amount, setAmount] = useState("");
   const { busy, error, onSubmit } = useTask();
   return (
     <Dialog title="Record payment" onClose={onClose}>
-      <form onSubmit={onSubmit(async () => { await act("POST", "/payments", { from, to, amount: readMoney(amount, house.currency), after }); onClose(); })}>
+      <form onSubmit={onSubmit(async () => {
+        await act("POST", "/payments", { from, to, amount: readMoney(amount, house.currency), after }, { key: key() });
+        onClose();
+      })}>
         <MemberSelect label="Who paid?" value={from} onChange={setFrom} include={owing} />
         <MemberSelect label="Who did they pay?" value={to} onChange={setTo} include={owing} />
         <MoneyField label="Amount" value={amount} onChange={setAmount} />
@@ -206,7 +231,7 @@ function PaymentDialog({ payment, onClose }: { payment: Expense; onClose: () => 
   return (
     <Dialog title="Payment" onClose={onClose}>
       <p>{memberOf(house, payment.payerId).name} paid {memberOf(house, payment.shares[0]!.memberId).name} {money(payment.amount, house.currency)} on {dayMonth(payment.date)}.</p>
-      <Remove label="Delete payment" confirm="Delete this payment? The debt it settled comes back." path={`/expenses/${payment.id}`} onDone={onClose} />
+      <Remove label="Delete payment" confirm="Delete this payment? The debt it settled comes back." path={`/expenses/${payment.id}`} revision={payment.revision} onDone={onClose} />
     </Dialog>
   );
 }
@@ -224,11 +249,14 @@ function useSplit({ amount, shares, start, include = [], percentages, payer }: {
 }) {
   const { house } = useHouse();
   const { currency } = house;
+  const current = everyone(house);
+  const [members] = useState(current);
+  const changed = current.length !== members.length || current.some((id) => !members.includes(id));
   const [kind, setKind] = useState(start);
-  const [equally, setEqually] = useState(shares?.map((s) => s.memberId) ?? everyone(house));
+  const [equally, setEqually] = useState(() => shares?.map((s) => s.memberId) ?? members);
   const [exactly, setExactly] = useState<Record<number, string>>(() => Object.fromEntries(shares?.map((s) => [s.memberId, moneyInput(s.amount, currency)]) ?? []));
-  const [choosing, setChoosing] = useState(() => equally.length !== everyone(house).length || !everyone(house).every((id) => equally.includes(id)));
-  const people = house.members.filter((m) => m.active || include.includes(m.id));
+  const [choosing, setChoosing] = useState(() => equally.length !== members.length || !members.every((id) => equally.includes(id)));
+  const people = house.members.filter((m) => members.includes(m.id) || include.includes(m.id));
   const [percents, setPercents] = useState<Share[]>(() => people.map((m) => ({ memberId: m.id, amount: percentages?.find((s) => s.memberId === m.id)?.amount ?? 0 })));
   const total = parseMoney(amount, currency);
   const entered = people.filter((m) => exactly[m.id]?.trim());
@@ -240,7 +268,9 @@ function useSplit({ amount, shares, start, include = [], percentages, payer }: {
     if (!entered.length) throw new Error("Enter at least one person's share.");
     return { exactly: entered.map((m) => ({ memberId: m.id, amount: readMoney(exactly[m.id]!, currency) })) };
   };
-  const fields = (
+  const fields = changed ? (
+    <p role="alert">Someone joined or left the house. Close and reopen this form to check who pays and how the cost is split.</p>
+  ) : (
     <>
       <div className="pair">
         {payer}
@@ -265,7 +295,7 @@ function useSplit({ amount, shares, start, include = [], percentages, payer }: {
       )}
     </>
   );
-  return { read, fields };
+  return { read, fields, members, changed };
 }
 
 /** Stays out of the way until someone wants one. */
@@ -276,7 +306,8 @@ function NoteField({ value, onChange }: { value: string; onChange: (note: string
 }
 
 function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; photo?: File; onClose: () => void }) {
-  const { house, act } = useHouse();
+  const { house, act, request } = useHouse();
+  const key = useOperationKey();
   const sharers = expense?.shares.map((s) => s.memberId) ?? everyone(house);
   const isEqual = !expense || splitEqually(expense.amount, sharers, expense.payerId)
     .every((s) => expense.shares.find((x) => x.memberId === s.memberId)?.amount === s.amount);
@@ -292,24 +323,53 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
   const { busy, error, onSubmit } = useTask();
   const scan = useTask();
   const started = useRef(false);
+  const [pending, setPending] = useState<{ file: File; provider: string } | null>(null);
 
-  const scanPhoto = (file: File) => scan.run(async () => {
+  const scanPhoto = (file: File, attach: boolean, provider?: string) => scan.run(async () => {
+    setPending(null);
     setFound("");
     const image = await openImage(file);
-    const jpeg = toJpeg(shrink(image, 1600), 0.75);
-    setReceipt(jpeg);
-    let problem = "";
-    const byModel = house.vision && await call<ReceiptFacts>("POST", "/receipts/read", { image: jpeg }).catch((e: Error) => { problem = `${e.message} The built-in reader was used instead. `; });
-    const facts = byModel || readReceiptText(await readText(image, currency === "KRW"), currency, house.today);
-    if (facts.shop) setDescription((d) => d || facts.shop!);
-    if (facts.date) setDate(facts.date);
-    if (facts.amount) setAmount(moneyInput(facts.amount, currency));
-    setFound(problem + (facts.amount ? `Found a total of ${money(facts.amount, currency)}. Check it against the receipt before saving.` : "Couldn't make out the total. The photo is attached, so just type the amount in."));
+    try {
+      let problem = "";
+      let facts: ReceiptFacts | undefined;
+      if (attach) {
+        const jpeg = toJpeg(shrink(image, 1600), 0.75);
+        setReceipt(jpeg);
+        if (provider) {
+          facts = await request<ReceiptFacts>("POST", "/receipts/read", { image: jpeg, provider }).catch((e: Error) => {
+            problem = `${e.message} The built-in reader was used instead. `;
+            return undefined;
+          });
+        }
+      }
+      if (!facts) {
+        const text = await readText(image, currency === "KRW").catch((e: Error) => {
+          if (attach) throw e;
+          throw new Error("Couldn't read the receipt on this device. Type the details in instead.");
+        });
+        facts = readReceiptText(text, currency, house.today);
+      }
+      const { shop, amount: total, date: when } = facts;
+      if (shop) setDescription((d) => d || shop);
+      if (when && !expense) setDate((d) => d === house.today ? when : d);
+      if (total) setAmount((a) => a || moneyInput(total, currency));
+      setFound(problem + (total ? `Found a total of ${money(total, currency)}. Check it against the receipt before saving.` : "Couldn't make out the total. Type the amount in instead."));
+    } finally {
+      image.close();
+    }
   });
+
+  const pick = (file: File) => {
+    if (house.vision) {
+      scan.clearError();
+      setFound("");
+      setPending({ file, provider: house.vision.url });
+    } else void scanPhoto(file, true);
+  };
   useEffect(() => {
     if (!photo || started.current) return;
     started.current = true;
-    void scanPhoto(photo);
+    pick(photo);
   });
 
   const involved = expense ? [expense.payerId, ...sharers] : [];
@@ -319,16 +379,31 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
   return (
     <Dialog title={expense ? "Edit expense" : "Add expense"} onClose={onClose}>
       <form onSubmit={onSubmit(async () => {
-        await act(expense ? "PUT" : "POST", expense ? `/expenses/${expense.id}` : "/expenses", { description, note, amount: readMoney(amount, currency), date, payerId, split: split.read(), receipt });
+        if (split.changed || pending || scan.busy) return;
+        const data = { description, note, amount: readMoney(amount, currency), date, payerId, split: split.read(), members: split.members, receipt };
+        if (expense) await act("PUT", `/expenses/${expense.id}`, data, { revision: expense.revision });
+        else await act("POST", "/expenses", data, { key: key() });
         onClose();
       })}>
         <div className="receipt">
           {image && <img src={image} alt="Receipt" />}
-          <div className="actions">
-            <PhotoButton look="text" label={scan.busy ? "Reading receipt…" : image ? "Scan another" : "Scan receipt"} disabled={scan.busy} onPick={(file) => void scanPhoto(file)} />
-            {image && !scan.busy && <button type="button" className="text" onClick={() => { setReceipt(null); setFound(""); }}>Remove photo</button>}
-            {expense?.hasReceipt && receipt === undefined && <a href={image!} target="_blank" rel="noreferrer">Open full size</a>}
-          </div>
+          {pending ? (
+            <>
+              <p>Hearth can send this receipt to <b style={{ overflowWrap: "anywhere" }}>{new URL(pending.provider).origin}</b> to read it, or read it on this device without uploading it.</p>
+              <div className="actions">
+                <button type="button" onClick={() => void scanPhoto(pending.file, false)}>Read on this device only</button>
+                <button type="button" className="quiet" onClick={() => void scanPhoto(pending.file, true, pending.provider)}>Send for reading</button>
+                <button type="button" className="text" onClick={() => setPending(null)}>Cancel</button>
+              </div>
+            </>
+          ) : (
+            <div className="actions">
+              <PhotoButton look="text" label={scan.busy ? "Reading receipt…" : image ? "Scan another" : "Scan receipt"} disabled={scan.busy} onPick={pick} />
+              {image && !scan.busy && <button type="button" className="text" onClick={() => { setReceipt(null); setFound(""); }}>Remove photo</button>}
+              {expense?.hasReceipt && receipt === undefined && <a href={image!} target="_blank" rel="noreferrer">Open full size</a>}
+            </div>
+          )}
+          {receipt && <small>Saving shares this photo with your housemates. It stays in History even if you delete the expense.</small>}
           {found && <p role="status">{found}</p>}
           <ErrorNote>{scan.error}</ErrorNote>
         </div>
@@ -340,15 +415,16 @@ function ExpenseDialog({ expense, photo, onClose }: { expense: Expense | null; p
         {split.fields}
         <NoteField value={note} onChange={setNote} />
         <ErrorNote>{error}</ErrorNote>
-        <button disabled={busy || scan.busy}>{expense ? "Save expense" : "Add expense"}</button>
+        <button disabled={busy || scan.busy || !!pending || split.changed}>{expense ? "Save expense" : "Add expense"}</button>
       </form>
-      {expense && <Remove label="Delete expense" confirm={`Delete ${expense.description}? Everyone's balance changes to match.`} path={`/expenses/${expense.id}`} onDone={onClose} />}
+      {expense && <Remove label="Delete expense" confirm={`Delete ${expense.description}? Everyone's balance changes to match.`} path={`/expenses/${expense.id}`} revision={expense.revision} onDone={onClose} />}
     </Dialog>
   );
 }
 
 function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void }) {
   const { house, act } = useHouse();
+  const key = useOperationKey();
   const [description, setDescription] = useState(bill?.description ?? "");
   const [note, setNote] = useState(bill?.note ?? "");
   const [amount, setAmount] = useState(bill ? moneyInput(bill.amount, house.currency) : "");
@@ -363,7 +439,10 @@ function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void 
   return (
     <Dialog title={bill ? "Edit monthly bill" : "Add monthly bill"} onClose={onClose}>
       <form onSubmit={onSubmit(async () => {
-        await act(bill ? "PUT" : "POST", bill ? `/bills/${bill.id}` : "/bills", { description, note, amount: readMoney(amount, house.currency), day, payerId, split: split.read() });
+        if (split.changed) return;
+        const data = { description, note, amount: readMoney(amount, house.currency), day, payerId, split: split.read(), members: split.members };
+        if (bill) await act("PUT", `/bills/${bill.id}`, data, { revision: bill.revision });
+        else await act("POST", "/bills", data, { key: key() });
         onClose();
       })}>
         <Field label="Bill"><input required maxLength={80} placeholder="Broadband" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
@@ -377,9 +456,9 @@ function BillDialog({ bill, onClose }: { bill: Bill | null; onClose: () => void 
         {split.fields}
         <NoteField value={note} onChange={setNote} />
         <ErrorNote>{error}</ErrorNote>
-        <button disabled={busy}>{bill ? "Save bill" : "Add bill"}</button>
+        <button disabled={busy || split.changed}>{bill ? "Save bill" : "Add bill"}</button>
       </form>
-      {bill && <Remove label="Delete bill" confirm={`Stop adding ${bill.description} each month? Past ones stay in Spending.`} path={`/bills/${bill.id}`} onDone={onClose} />}
+      {bill && <Remove label="Delete bill" confirm={`Stop adding ${bill.description} each month? Past ones stay in Spending.`} path={`/bills/${bill.id}`} revision={bill.revision} onDone={onClose} />}
     </Dialog>
   );
 }

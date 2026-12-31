@@ -56,18 +56,52 @@ Reminders are off until a housemate turns them on, in one of two ways:
 - Weeks start on Monday. An unfinished turn stays with its person until the day the next one is due.
 - New housemates join every chore that all the others share.
 - The whole house uses one currency, set under House. Changing it keeps every number as it is.
-- Receipts are read in the browser, using files Hearth serves itself. Photos are kept in the database.
-- The host can connect a vision model under House to read receipts instead: OpenAI, Anthropic, Gemini, OpenRouter, Ollama or anything else with an OpenAI-compatible API. Hearth lists the models that can read images where the service says which those are (Anthropic, OpenRouter and Ollama do). Photos are then sent there. If it fails, the built-in reader takes over.
+- The built-in receipt reader runs in the browser, using files Hearth serves itself. Saving an attached photo shares it with the house.
+- The host can connect a vision model under House: OpenAI, Anthropic, Gemini, OpenRouter, Ollama or another OpenAI-compatible service. When scanning, you can use the built-in reader instead of sending the photo to that service. If the service fails, the built-in reader takes over.
 - The model's API key is stored unencrypted in the database, and so in your backups.
 - PayPal and Venmo open with the amount filled in. Zelle has no payment links, so Hearth shows the details to copy. Venmo and Zelle only appear when the house uses US dollars.
+- Payment details are shared with the people currently asked to pay you. They aren't kept in the offline copy. Sign out before handing over a shared device: the offline copy can include spending and notes.
+- Money keeps a history of expenses and payments, including who changed them. You can undo an edit or deletion when it's still the latest change and safe to reverse. Deleting an expense or removing a receipt doesn't erase its history or the old photo. Everyone in the house can see them. History starts when you update; earlier changes can't be reconstructed.
+- If someone else changes a record while you're editing it, reopen it before saving. After a connection failure, retry from the same form rather than starting another purchase.
 - Monthly bills are added on their day. Any missed while the server was off are added when it starts again.
 - When you say an item has run out, its estimate moves halfway towards how long it really lasted.
 - A housemate can be removed once they're settled up.
 
-## Back up
+## Back up, restore and export
+
+**Back up** while Hearth is running. The result is one SQLite file, including recent changes and receipt photos. It also contains passwords in hashed form, sign-ins and any saved API key. Keep it private and store a copy away from the server. Use a new filename each time.
 
 ```sh
-docker compose stop && docker compose cp hearth:/data ./hearth-backup && docker compose start
+docker compose exec -u node hearth node dist/server.js backup /tmp/house.db
+docker compose cp hearth:/tmp/house.db ./house.db && docker compose exec -u node hearth rm /tmp/house.db
+```
+
+**Export** for your own records or a spreadsheet. This JSON file isn't a backup. It includes housemates, expenses and payments, shares, balances, monthly bills and their splits, spending history, supplies and chores. Amounts use the currency's smallest unit; bill percentages are in hundredths of a percent. It leaves out sign-ins, payment handles, notification settings, API keys, photos and the house noticeboard. Names and anything written on expenses and bills are still private.
+
+```sh
+docker compose exec -u node hearth node dist/server.js export /tmp/house.json
+docker compose cp hearth:/tmp/house.json ./house.json && docker compose exec -u node hearth rm /tmp/house.json
+```
+
+**Restore** only from a trusted backup, with Hearth stopped. This takes the house and its passwords back to the day of the backup. Everyone needs to sign in again and turn reminders back on, including ntfy topics. Old invitation and password reset links won't work.
+
+Hearth checks the file and upgrades older backups on a separate copy first. If there's an existing database, it keeps a copy beside it and prints the path. To roll back, stop Hearth and restore that file instead.
+
+```sh
+docker compose stop hearth &&
+docker compose run --rm --no-deps -T hearth sh -c 'umask 077; cat >/tmp/restore.db && node dist/server.js restore /tmp/restore.db' < ./house.db &&
+docker compose up -d hearth
+```
+
+To restore a rollback copy that's already in the Docker volume, use `docker compose run --rm --no-deps hearth node dist/server.js restore /data/<filename>` in place of the middle command, using the printed path.
+
+**Without Docker**, run these from a built checkout with the same `HEARTH_DB` as your server:
+
+```sh
+node dist/server.js backup house.db
+node dist/server.js export house.json
+# Stop Hearth before restoring. Restart it only after the restore succeeds.
+node dist/server.js restore house.db
 ```
 
 ## If the host forgets their password
@@ -79,6 +113,8 @@ docker compose exec hearth node dist/server.js reset-password "Name"
 On Railway, run the `node` part inside `railway ssh`.
 
 ## Develop
+
+When upgrading, refresh open tabs. Clients using the API need to send `If-Match: "<revision>"` when changing or deleting an expense, bill, supply or chore (including turns and restocks). Use one `Idempotency-Key` per expense, bill, payment or restock creation and reuse it on retries. Receipt reading requires the chosen `provider` URL. `/api/house` includes the newest 50 spending entries; continue with `/api/expenses?beforeDate=YYYY-MM-DD&beforeId=N&version=N` using the last entry and house version.
 
 Needs Node 22.18 or later.
 

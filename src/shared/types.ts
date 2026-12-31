@@ -13,6 +13,7 @@ export type Turn = {
   open: boolean;
 };
 export type Chore = {
+  revision: number;
   id: number; name: string; schedule: Schedule; turnBy: TurnBy;
   /** Housemate ids in order; the first has the turn now running. */
   rotation: number[];
@@ -24,17 +25,22 @@ export type Chore = {
   next: Turn;
 };
 export type Expense = {
+  revision: number;
   id: number; description: string; note: string; amount: number; payerId: number; date: string;
   isPayment: boolean; hasReceipt: boolean; shares: Share[];
 };
 export type Bill = {
+  revision: number;
   id: number; description: string; note: string; amount: number; payerId: number; day: number; nextOn: string; split: Split;
 };
-export type Supply = { id: number; name: string; lastsDays: number; stockedOn: string; daysLeft: number; needed: boolean; out: boolean };
+export type Supply = { id: number; revision: number; name: string; lastsDays: number; stockedOn: string; daysLeft: number; needed: boolean; out: boolean };
 /** `revision` goes up with every edit, so an edit made from an older copy can be refused. */
 export type Note = { id: number; title: string; body: string; editedBy: number; editedOn: string; revision: number };
 
 export type House = {
+  /** Changes on every visible write, including edits that don't add ledger entries. */
+  version: number;
+  moreExpenses: boolean;
   me: { id: number; ntfyTopic: string | null };
   name: string; currency: string; timezone: string; reminderHour: number;
   today: string; week: number; ntfyServer: string;

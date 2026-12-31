@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createECDH, verify, createPublicKey } from "node:crypto";
+import { createECDH, verify, createPublicKey, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtempSync } from "node:fs";
@@ -7,13 +7,20 @@ import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import type { House } from "../src/shared/types.ts";
+import type { House, Session } from "../src/shared/types.ts";
+import type { HistoryPage } from "../src/shared/history.ts";
 import { createApp } from "../src/server/app.ts";
 import { listModels, pickModels } from "../src/server/vision.ts";
 import { Db, migrations } from "../src/server/db.ts";
 import { snapshot } from "../src/server/house.ts";
 import { encrypt } from "../src/server/push.ts";
 import { reminderFor, sendReminders } from "../src/server/reminders.ts";
+
+type Reply<Path extends string> = (Path extends "/session" ? Session
+  : Path extends "/push" ? { key: string; endpoint: string | null }
+  : Path extends "/invites" | `/members/${number}/reset` ? { path: string }
+  : Path extends `/history${string}` ? HistoryPage
+  : House) & { error: string };
 
 // 2026-12-28 is a Monday.
 function start(setupCode?: string, post?: typeof fetch) {
@@ -22,10 +29,17 @@ function start(setupCode?: string, post?: typeof fetch) {
   const app = createApp(db, { ntfy: { url: "http://127.0.0.1:1" }, setupCode, clock: () => clock.now, post });
   const client = () => {
     let cookie = "";
-    return async (method: string, path: string, body?: unknown) => {
-      const res = await app.request(`/api${path}`, { method, headers: { "content-type": "application/json", cookie }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const revisions = new Map<string, number>();
+    return async <P extends string>(method: string, path: P, body?: unknown, extra: Record<string, string> = {}) => {
+      const revision = revisions.get(path.split("/").slice(0, 3).join("/"));
+      const headers = { "content-type": "application/json", cookie, "idempotency-key": randomUUID(), ...(revision && { "if-match": `"${revision}"` }), ...extra };
+      const res = await app.request(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
       cookie = res.headers.get("set-cookie")?.split(";")[0] ?? cookie;
-      return { status: res.status, data: (await res.json()) as any };
+      const data = res.status === 304 ? null : await res.json();
+      if (data && typeof data === "object" && "me" in data) for (const table of ["chores", "supplies", "bills", "expenses"] as const) {
+        for (const row of (data as House)[table]) revisions.set(`/${table}/${row.id}`, row.revision);
+      }
+      return { status: res.status, data: data as Reply<P> };
     };
   };
   return { db, app, clock, client, on: (date: string) => { clock.now = new Date(`${date}T12:00:00Z`); } };
@@ -122,7 +136,7 @@ test("signing in over HTTP and HTTPS uses separate cookies, so neither blocks th
   assert.doesNotMatch(http, /Secure/);
   assert.match(https, /^__Host-.*Path=\/.*Secure/);
   const cookie = `${https.split(";")[0]}; ${http.split(";")[0]}`;
-  const signedIn = async (proto: string) => ((await (await app.request("/api/session", { headers: { cookie, "x-forwarded-proto": proto } })).json()) as any).signedIn;
+  const signedIn = async (proto: string) => ((await (await app.request("/api/session", { headers: { cookie, "x-forwarded-proto": proto } })).json()) as Session).signedIn;
   assert.equal((await app.request("/api/logout", { method: "POST", headers: { "content-type": "application/json", cookie, "x-forwarded-proto": "http" }, body: "{}" })).status, 200);
   assert.deepEqual([await signedIn("http"), await signedIn("https")], [false, true]);
 });
@@ -613,12 +627,16 @@ test("a vision model reads receipts, its key stays on the server, and never foll
     let body = "";
     req.on("data", (d) => (body += d)).on("end", () => {
       seen.push({ key: req.headers.authorization, image: JSON.parse(body).messages[0].content[1].image_url.url });
+      if (answer.status === 307 && req.url !== "/other") {
+        res.writeHead(307, { location: "/other" }).end();
+        return;
+      }
       res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
-  const read = () => theo("POST", "/receipts/read", { image: jpeg });
+  const read = () => theo("POST", "/receipts/read", { image: jpeg, provider: base });
   try {
     assert.equal((await read()).status, 409);
     assert.equal((await theo("PUT", "/house/vision", { url: base, model: "m", key: "secret" })).status, 403);
@@ -634,6 +652,10 @@ test("a vision model reads receipts, its key stays on the server, and never foll
     assert.deepEqual((await read()).data, { shop: null, amount: null, date: null });
     says("I can't see any image.");
     assert.equal((await read()).status, 502);
+    answer = { status: 307, body: {} };
+    const beforeRedirect = seen.length;
+    assert.equal((await read()).status, 502);
+    assert.equal(seen.length, beforeRedirect + 1, "don't forward the receipt through a redirect");
     answer = { status: 401, body: { error: { message: "bad key secret" } } };
     assert.deepEqual(await read(), { status: 502, data: { error: "The vision service rejected the API key." } });
 
@@ -641,6 +663,9 @@ test("a vision model reads receipts, its key stays on the server, and never foll
     assert.equal((await house()).vision!.hasKey, true);
     await priya("PUT", "/house/vision", { url: base.replace("127.0.0.1", "localhost"), model: "other" });
     assert.equal((await house()).vision!.hasKey, false);
+    const count = seen.length;
+    assert.equal((await read()).status, 409, "don't forward a photo to a different provider");
+    assert.equal(seen.length, count);
     await priya("DELETE", "/house/vision");
     assert.equal((await house()).vision, null);
   } finally {
@@ -715,7 +740,156 @@ test("two screens can't both record a payment, but money already sent always can
   assert.equal((await sam("POST", "/payments", { ...toSam, after: (await house()).ledger })).status, 200);
 });
 
-test("a duplicate payment is caught even when a deletion frees up its number", async () => {
+test("old editors can't change or delete a newer record, even after a replacement", async () => {
+  const { priya, theo, house } = await household();
+  const expense = { description: "Shop", amount: 700, payerId: 1, date: "2026-12-28", split: { equally: [2] } };
+  for (const [path, body, changed] of [
+    ["/expenses", expense, { ...expense, amount: 800 }],
+    ["/bills", { ...expense, day: 5 }, { ...expense, day: 6 }],
+    ["/supplies", { name: "Tea", lastsDays: 7 }, { name: "Tea", lastsDays: 9 }],
+    ["/chores", chore(), chore({ name: "Recycling" })],
+  ] as const) {
+    const table = path.slice(1) as "expenses" | "bills" | "supplies" | "chores";
+    assert.equal((await priya("POST", path, body)).status, 200);
+    const old = (await house(theo))[table][0]!;
+    const url = `${path}/${old.id}`;
+    assert.equal((await theo("DELETE", url, undefined, { "if-match": "" })).status, 409);
+    assert.equal((await priya("PUT", url, changed)).status, 200);
+    assert.equal((await theo("PUT", url, body)).status, 409);
+    assert.equal((await theo("DELETE", url)).status, 409);
+    assert.equal((await priya("DELETE", url)).status, 200);
+    const replacement = await priya("POST", path, changed);
+    assert.notEqual(replacement.data[table][0]!.id, old.id);
+    assert.equal((await theo("DELETE", url)).status, 404);
+    assert.equal((await house())[table].length, 1);
+  }
+});
+
+test("a lost response can be retried, even after restocking changed the revision", async () => {
+  const { priya, house } = await household();
+  const expense = { description: "Shop", amount: 600, payerId: 1, date: "2026-12-28", split: { equally: [2] } };
+  const supply = (await priya("POST", "/supplies", { name: "Tea", lastsDays: 14 })).data.supplies[0]!;
+  for (const [path, input] of [
+    ["/expenses", expense],
+    ["/supplies/1/bought", { amount: 200 }],
+    ["/bills", { ...expense, day: 1 }],
+    ["/payments", { from: 2, to: 1, amount: 700, after: 2 }],
+  ] as const) {
+    const headers = { "idempotency-key": randomUUID(), "if-match": `"${supply.revision}"` };
+    assert.equal((await priya("POST", path, input, { "idempotency-key": "" })).status, 400);
+    assert.equal((await priya("POST", path, input, headers)).status, 200);
+    assert.equal((await priya("POST", path, input, headers)).status, 200);
+    assert.equal((await priya("POST", path, { ...input, amount: 999 }, headers)).status, 409);
+  }
+  const h = await house();
+  assert.deepEqual(h.transfers, []);
+  assert.equal(h.bills.length, 1);
+  assert.equal(h.expenses.length, 3);
+  assert.equal((await priya("GET", "/history")).data.events.length, 3);
+});
+
+test("edits and deletions retain actor and shares, and undo cannot overwrite later changes", async () => {
+  const { priya, theo, house } = await household();
+  const expense = { description: "Shop", amount: 600, payerId: 1, date: "2026-12-28", split: { equally: [2] }, receipt: "/9j/AA==" };
+  await priya("POST", "/expenses", expense);
+  await house(theo);
+  await theo("PUT", "/expenses/1", { ...expense, payerId: 2, split: { equally: [1] }, receipt: null });
+  const [edit, added] = (await priya("GET", "/history")).data.events;
+  assert.deepEqual([edit!.actor, added!.actor, edit!.before!.shares[0]!.amount], [2, 1, 600]);
+  assert.deepEqual((await house()).transfers, [{ from: 1, to: 2, amount: 600 }]);
+  assert.equal((await priya("POST", `/history/${edit!.id}/undo`)).status, 200);
+  assert.equal((await theo("POST", `/history/${edit!.id}/undo`)).status, 409);
+  assert.equal((await theo("DELETE", "/expenses/1")).status, 409);
+  const original = (await house()).expenses[0]!;
+  assert.equal(original.hasReceipt, true);
+  assert.equal((await priya("DELETE", "/expenses/1")).status, 200);
+  const [removed] = (await theo("GET", "/history")).data.events;
+  assert.equal(removed!.after, null);
+  assert.equal((await theo("POST", `/history/${removed!.id}/undo`)).status, 200);
+  const restored = await house();
+  assert.notEqual(restored.expenses[0]!.revision, original.revision);
+  assert.deepEqual(restored.transfers, [{ from: 2, to: 1, amount: 600 }]);
+  assert.equal(restored.expenses[0]!.hasReceipt, true);
+});
+
+test("handovers and restocks invalidate forms left open on another device", async () => {
+  const { priya, theo, house } = await household();
+  await priya("POST", "/chores", chore());
+  await priya("POST", "/supplies", { name: "Milk", lastsDays: 4 });
+  const old = await house(theo);
+  const path = `/chores/1/turns/${old.chores[0]!.next.due}`;
+  await priya("PUT", path, { memberId: 2 });
+  await priya("POST", "/supplies/1/bought", { amount: 200 });
+  assert.equal((await theo("PUT", path, { done: true })).status, 409);
+  assert.equal((await theo("POST", "/supplies/1/out")).status, 409);
+  assert.equal((await theo("POST", "/supplies/1/bought", { amount: 200 })).status, 409);
+  const current = await house();
+  assert.equal(current.expenses.length, 1);
+  assert.equal(current.chores[0]!.next.memberId, 2);
+  assert.equal(current.supplies[0]!.out, false);
+});
+
+test("a bill catches up once, including history, before a cached house can be reused", async () => {
+  const { priya, on } = await household();
+  const { data: h } = await priya("POST", "/bills", { description: "Rent", amount: 2000, payerId: 1, day: 1, split: { equally: [1, 2] } });
+  on("2027-01-01");
+  const response = await priya("GET", "/house", undefined, { "if-none-match": `"1:${h.version}:2027-01-01"` });
+  assert.equal(response.status, 200);
+  assert.equal(response.data.expenses[0]!.description, "Rent");
+  assert.equal((await priya("GET", "/history")).data.events[0]!.actor, null);
+  assert.equal((await priya("GET", "/house", undefined, { "if-none-match": `"1:${response.data.version}:2027-01-01"` })).status, 304);
+});
+
+test("an old reset link stops working on replacement or a password change", async () => {
+  const { priya, theo, client } = await household();
+  const reset = async () => (await priya("POST", "/members/2/reset")).data.path.replace("/join", "/invites");
+  const old = await reset(), latest = await reset();
+  assert.equal((await client()("GET", old)).status, 404);
+  assert.equal((await client()("GET", latest)).status, 200);
+  assert.equal((await theo("PUT", "/me", { currentPassword: "password2", newPassword: "not-the-old-one" })).status, 200);
+  assert.equal((await client()("POST", latest, { password: "another-one" })).status, 404);
+});
+
+test("only the debtor gets the payee's contact, and a changed household can't silently change a split", async () => {
+  const { priya, theo, client, join, house } = await household();
+  const ada = client();
+  await priya("PUT", "/me", { paypal: "Priya" });
+  await join(ada, "Ada", "#64c08f");
+  const shop = { description: "Shop", amount: 600, payerId: 1, date: "2026-12-28", split: { equally: [1, 2] } };
+  assert.equal((await theo("POST", "/expenses", { ...shop, members: [1, 2] })).status, 409);
+  await priya("POST", "/expenses", shop);
+  assert.equal((await house(theo)).members[0]!.paypal, "Priya");
+  assert.equal((await house(ada)).members[0]!.paypal, null);
+  await theo("POST", "/payments", { from: 2, to: 1, amount: 300, after: 1 });
+  assert.equal((await house(theo)).members[0]!.paypal, null);
+  assert.equal((await theo("PUT", "/me", { paypal: "Wrong" }, { "x-hearth-member": "1" })).status, 409);
+});
+
+test("spending pages preserve totals across same-day entries and conditional refresh follows edits and midnight", async () => {
+  const { priya, theo, house, on } = await household();
+  const shop = { description: "Shop", amount: 100, payerId: 1, date: "2026-12-28", split: { equally: [2] } };
+  for (let i = 0; i < 52; i++) await priya("POST", "/expenses", shop);
+  const h = await house();
+  const tag = { "if-none-match": `"1:${h.version}:${h.today}"` };
+  assert.equal((await priya("GET", "/house", undefined, tag)).status, 304);
+  assert.equal((await theo("GET", "/house", undefined, tag)).status, 200);
+  assert.equal(h.moreExpenses, true);
+  assert.equal(h.expenses.length, 50);
+  assert.deepEqual(h.transfers, [{ from: 2, to: 1, amount: 5200 }]);
+  const last = h.expenses.at(-1)!;
+  const url = `/expenses?beforeDate=${last.date}&beforeId=${last.id}&version=${h.version}`;
+  const page = (await priya("GET", url)).data;
+  assert.deepEqual(page.expenses.map((e) => [e.id, e.shares[0]!.amount]), [[2, 100], [1, 100]]);
+  assert.equal(page.moreExpenses, false);
+  on("2026-12-29");
+  assert.equal((await priya("GET", "/house", undefined, tag)).status, 200);
+  on("2026-12-28");
+  await priya("PUT", "/expenses/52", { ...shop, amount: 200 });
+  assert.equal((await priya("GET", "/house", undefined, tag)).status, 200);
+  assert.equal((await priya("GET", url)).status, 409);
+});
+
+test("a duplicate payment is caught even after an intervening deletion", async () => {
   const { priya, theo, house } = await household();
   const shop = { description: "Shop", amount: 1000, payerId: 1, date: "2026-12-28", split: { equally: [2] } };
   await priya("POST", "/expenses", shop);

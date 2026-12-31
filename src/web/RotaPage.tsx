@@ -26,7 +26,7 @@ export function RotaPage() {
   // My next turn of every chore, soonest first.
   const upcoming = house.chores.flatMap((c) => {
     const turn = [...c.weeks.flat(), ...c.later].find((t) => !t.done && !t.missed && t.memberId === house.me.id);
-    return turn ? [{ id: c.id, name: c.name, turn }] : [];
+    return turn ? [{ id: c.id, revision: c.revision, name: c.name, turn }] : [];
   }).sort((a, b) => a.turn.due.localeCompare(b.turn.due));
   const nextMonday = dateInWeek(house.week + 1, 0);
   const mine = upcoming.filter((c) => c.turn.due < nextMonday);
@@ -53,13 +53,13 @@ export function RotaPage() {
             <section>
               <h2 className="wide">This week</h2>
               <ul className="rows">
-                {mine.map(({ id, name, turn: t }) => (
+                {mine.map(({ id, revision, name, turn: t }) => (
                   <li key={id} className="row">
                     <span>
                       <button className="name" onClick={() => setOpened({ choreId: id, due: t.due })}>{name}</button>
                       <small>{dueText(house, t)}</small>
                     </span>
-                    <button disabled={busy} onClick={() => run(() => act("PUT", `/chores/${id}/turns/${t.due}`, { done: true }))} aria-label={`Mark as done: ${name}`}>Done</button>
+                    <button disabled={busy} onClick={() => run(() => act("PUT", `/chores/${id}/turns/${t.due}`, { done: true }, { revision }))} aria-label={`Mark as done: ${name}`}>Done</button>
                   </li>
                 ))}
               </ul>
@@ -142,7 +142,8 @@ function TurnDialog({ chore, turn, onClose }: { chore: Chore; turn: Turn; onClos
   const [giving, setGiving] = useState(false);
   const giveBack = to === turn.memberId ? undefined : turnInReturn(chore, turn, to);
   const path = `/chores/${chore.id}/turns/${turn.due}`;
-  const change = (body: unknown) => run(async () => { await act("PUT", path, body); onClose(); });
+  const [revision] = useState(chore.revision);
+  const change = (body: unknown) => run(async () => { await act("PUT", path, body, { revision }); onClose(); });
   return (
     <Dialog title={chore.name} onClose={onClose}>
       <p className="turn"><Person member={memberOf(house, turn.memberId)} you={turn.memberId === house.me.id} />{turn.done ? " finished this one." : `, ${turn.late ? "was due" : "due"} ${weekday(turn.due)} ${dayMonth(turn.due)}`}</p>
@@ -185,7 +186,7 @@ function ChoreDialog({ chore, onClose }: { chore: Chore | null; onClose: () => v
   return (
     <Dialog title={chore ? `Edit ${chore.name}` : "Add chore"} onClose={onClose}>
       <form onSubmit={onSubmit(async () => {
-        await act(chore ? "PUT" : "POST", chore ? `/chores/${chore.id}` : "/chores", { name, schedule, turnBy: several ? turnBy : "time", rotation, ...(changed && { startOn }) });
+        await act(chore ? "PUT" : "POST", chore ? `/chores/${chore.id}` : "/chores", { name, schedule, turnBy: several ? turnBy : "time", rotation, ...(changed && { startOn }) }, { revision: chore?.revision });
         onClose();
       })}>
         <Field label="Chore"><input required maxLength={40} placeholder="Bathroom" value={name} onChange={(e) => setName(e.target.value)} /></Field>
@@ -204,7 +205,7 @@ function ChoreDialog({ chore, onClose }: { chore: Chore | null; onClose: () => v
         <ErrorNote>{error}</ErrorNote>
         <button disabled={busy}>{chore ? "Save chore" : "Add chore"}</button>
       </form>
-      {chore && <Remove label="Delete chore" confirm={`Delete ${chore.name} and its turns for everyone?`} path={`/chores/${chore.id}`} onDone={onClose} />}
+      {chore && <Remove label="Delete chore" confirm={`Delete ${chore.name} and its turns for everyone?`} path={`/chores/${chore.id}`} revision={chore.revision} onDone={onClose} />}
     </Dialog>
   );
 }

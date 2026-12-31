@@ -1,6 +1,79 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { historyMigration } from "./history.ts";
+
+// Preserve existing ids and child rows while switching these tables to never reuse an id.
+// Each change also assigns a fresh revision, even when undo restores a deleted expense.
+const revisions = `
+  ALTER TABLE house ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+  ${Object.entries({
+    chores: "name TEXT NOT NULL, schedule TEXT NOT NULL, turn_by TEXT NOT NULL, starts_on TEXT NOT NULL",
+    expenses: `description TEXT NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0), payer_id INTEGER NOT NULL REFERENCES members,
+      date TEXT NOT NULL, is_payment INTEGER NOT NULL DEFAULT 0, entry INTEGER NOT NULL, note TEXT NOT NULL DEFAULT ''`,
+    bills: `description TEXT NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0), payer_id INTEGER NOT NULL REFERENCES members,
+      day INTEGER NOT NULL, next_on TEXT NOT NULL, note TEXT NOT NULL DEFAULT ''`,
+    supplies: "name TEXT NOT NULL, lasts_days INTEGER NOT NULL, stocked_on TEXT NOT NULL, is_out INTEGER NOT NULL DEFAULT 0",
+  }).map(([table, columns]) => `
+    CREATE TABLE new_${table} (id INTEGER PRIMARY KEY AUTOINCREMENT, ${columns}, revision INTEGER NOT NULL DEFAULT 0) STRICT;
+    INSERT INTO new_${table} SELECT *, 1 FROM ${table};
+    DROP TABLE ${table};
+    ALTER TABLE new_${table} RENAME TO ${table};
+    ${["INSERT", "UPDATE"].map((event) => `
+      CREATE TRIGGER ${table}_${event} AFTER ${event} ON ${table} ${event === "UPDATE" ? "WHEN NEW.revision = OLD.revision" : ""} BEGIN
+        UPDATE house SET version = version + 1;
+        UPDATE ${table} SET revision = (SELECT version FROM house) WHERE id = NEW.id;
+      END;`).join("")}
+    CREATE TRIGGER ${table}_delete AFTER DELETE ON ${table} BEGIN
+      UPDATE house SET version = version + 1;
+    END;
+  `).join("")}
+  -- A handover or a changed bill split is also an edit to its parent.
+  ${["handovers", "completions", "bill_members"].flatMap((table) => {
+    const bill = table === "bill_members";
+    return ["INSERT", "DELETE"].map((event) => `
+      CREATE TRIGGER ${table}_${event} AFTER ${event} ON ${table} BEGIN
+        UPDATE house SET version = version + 1;
+        UPDATE ${bill ? "bills" : "chores"} SET revision = (SELECT version FROM house)
+          WHERE id = ${event === "INSERT" ? "NEW" : "OLD"}.${bill ? "bill_id" : "chore_id"};
+      END;`);
+  }).join("")}
+  CREATE INDEX expenses_by_date ON expenses(date, id);
+  CREATE INDEX payments_by_entry ON expenses(entry) WHERE is_payment;
+  CREATE INDEX bills_due ON bills(next_on);
+  CREATE INDEX completions_by_due ON completions(due);
+  CREATE INDEX handovers_by_due ON handovers(due);
+  CREATE TRIGGER house_settings AFTER UPDATE OF name, currency, timezone, reminder_hour, vision_url, vision_model, vision_key ON house BEGIN
+    UPDATE house SET version = version + 1;
+  END;
+  ${["members", "notes"].flatMap((table) => ["INSERT", "UPDATE", "DELETE"].map((event) => `
+    CREATE TRIGGER ${table}_${event} AFTER ${event}${table === "members" && event === "UPDATE" ? " OF name, color, active, avatar, ntfy_topic, paypal, venmo, zelle" : ""} ON ${table} BEGIN
+      UPDATE house SET version = version + 1;
+    END;`)).join("")}
+  CREATE TABLE operations (
+    member_id INTEGER NOT NULL REFERENCES members, key TEXT NOT NULL, fingerprint TEXT NOT NULL,
+    PRIMARY KEY (member_id, key)
+  ) STRICT;
+
+  -- Keep the running totals in the same transaction as the ledger, including edits, cascades and undo.
+  CREATE TABLE balances (member_id INTEGER PRIMARY KEY REFERENCES members, amount INTEGER NOT NULL) STRICT;
+  INSERT INTO balances SELECT member_id, SUM(delta) FROM (
+    SELECT payer_id AS member_id, amount AS delta FROM expenses UNION ALL SELECT member_id, -amount FROM shares
+  ) GROUP BY member_id;
+  ${[["expenses", "payer_id", ""], ["shares", "member_id", "-"]].map(([table, member, sign]) => `
+    CREATE TRIGGER ${table}_credit AFTER INSERT ON ${table} BEGIN
+      INSERT INTO balances VALUES (NEW.${member}, ${sign}NEW.amount)
+      ON CONFLICT(member_id) DO UPDATE SET amount = amount + excluded.amount;
+    END;
+    CREATE TRIGGER ${table}_debit AFTER DELETE ON ${table} BEGIN
+      UPDATE balances SET amount = amount - (${sign}OLD.amount) WHERE member_id = OLD.${member};
+    END;`).join("")}
+  CREATE TRIGGER expense_correction AFTER UPDATE OF amount, payer_id ON expenses BEGIN
+    UPDATE balances SET amount = amount - OLD.amount WHERE member_id = OLD.payer_id;
+    INSERT INTO balances VALUES (NEW.payer_id, NEW.amount)
+    ON CONFLICT(member_id) DO UPDATE SET amount = amount + excluded.amount;
+  END;
+`;
 
 // Append to this list to change the schema; user_version records how many have run.
 export const migrations = [
@@ -127,6 +200,8 @@ export const migrations = [
     p256dh TEXT NOT NULL, auth TEXT NOT NULL
   ) STRICT;
   `,
+  revisions,
+  historyMigration,
 ];
 
 export class Db {
@@ -137,8 +212,20 @@ export class Db {
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000");
     const { user_version } = this.get<{ user_version: number }>("PRAGMA user_version")!;
     for (let v = user_version; v < migrations.length; v++) {
-      this.tx(() => this.#db.exec(`${migrations[v]}; PRAGMA user_version = ${v + 1}`));
+      const rebuilding = migrations[v] === revisions;
+      if (rebuilding) this.#db.exec("PRAGMA foreign_keys = OFF");
+      try {
+        this.tx(() => {
+          this.#db.exec(`${migrations[v]}; PRAGMA user_version = ${v + 1}`);
+          if (rebuilding && this.get("PRAGMA foreign_key_check")) throw new Error("A household record lost its parent during migration.");
+        });
+      } finally {
+        if (rebuilding) this.#db.exec("PRAGMA foreign_keys = ON");
+      }
     }
+  }
+  close() {
+    this.#db.close();
   }
   get<T>(sql: string, ...args: SQLInputValue[]) {
     return this.#db.prepare(sql).get(...args) as T | undefined;

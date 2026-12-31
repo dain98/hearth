@@ -34,7 +34,7 @@ export const test = base.extend({
 });
 
 const send = async (request: APIRequestContext, method: string, path: string, data: unknown = {}) => {
-  const res = await request.fetch(`/api${path}`, { method, data });
+  const res = await request.fetch(`/api${path}`, { method, data, headers: { "Idempotency-Key": crypto.randomUUID() } });
   if (!res.ok()) throw new Error(`${method} ${path}: ${await res.text()}`);
   return res.json();
 };

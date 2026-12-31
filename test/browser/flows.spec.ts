@@ -216,7 +216,7 @@ test("a payment form left open still notices the same payment made elsewhere", a
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Amount (USD)").fill("10");
   const { ledger } = await (await context.request.get("/api/house")).json();
-  await context.request.post("/api/payments", { data: { from: 1, to: 3, amount: 1000, after: ledger } });
+  await context.request.post("/api/payments", { headers: { "Idempotency-Key": crypto.randomUUID() }, data: { from: 1, to: 3, amount: 1000, after: ledger } });
   const refreshed = page.waitForResponse("**/api/house");
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await refreshed;
@@ -232,7 +232,7 @@ test("settling up records the amount that was shown, even if more is owed by the
   const payPal = page.getByRole("link", { name: "Pay Noah with PayPal" });
   await expect(payPal).toBeVisible();
   const { today } = await (await context.request.get("/api/house")).json();
-  await context.request.post("/api/expenses", { data: { description: "Lamp", amount: 3000, payerId: 3, date: today, split: { equally: [1, 2, 3] } } });
+  await context.request.post("/api/expenses", { headers: { "Idempotency-Key": crypto.randomUUID() }, data: { description: "Lamp", amount: 3000, payerId: 3, date: today, split: { equally: [1, 2, 3] } } });
   const refreshed = page.waitForResponse("**/api/house");
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await refreshed;
@@ -260,7 +260,7 @@ test("saving other settings doesn't undo a name changed elsewhere", async ({ pag
 test("a payment from someone who owes you is suggested the right way round", async ({ page, context }) => {
   await fillHouse(context.request);
   const { today } = await (await context.request.get("/api/house")).json();
-  await context.request.post("/api/expenses", { data: { description: "Sofa", amount: 90_000, payerId: 1, date: today, split: { equally: [1, 2, 3] } } });
+  await context.request.post("/api/expenses", { headers: { "Idempotency-Key": crypto.randomUUID() }, data: { description: "Sofa", amount: 90_000, payerId: 1, date: today, split: { equally: [1, 2, 3] } } });
   await page.goto("/money");
   await page.getByRole("button", { name: "Record another payment" }).click();
   await expect(page.getByLabel("Who paid?").locator("option:checked")).toHaveText(/Allen|Noah/);

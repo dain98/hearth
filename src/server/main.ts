@@ -4,6 +4,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createApp } from "./app.ts";
 import { createInvite } from "./auth.ts";
+import { lockHouse, manageData } from "./backup.ts";
 import { Db } from "./db.ts";
 import { houseRow } from "./house.ts";
 import { sendReminders } from "./reminders.ts";
@@ -14,10 +15,26 @@ if (onRailway && !volume) {
   console.error("Hearth needs somewhere to keep its data, or every deploy would erase the house. Attach a volume to this service in Railway, mounted at /data, then deploy again.");
   process.exit(1);
 }
-const db = new Db(volume ? join(volume, "hearth.db") : process.env.HEARTH_DB ?? "data/hearth.db");
+const path = volume ? join(volume, "hearth.db") : process.env.HEARTH_DB ?? "data/hearth.db";
+const [, , command, file] = process.argv;
+if (command && command !== "reset-password") {
+  try {
+    if (!file || process.argv.length !== 4 || (command !== "backup" && command !== "restore" && command !== "export")) {
+      throw new Error("Usage: node dist/server.js backup|restore|export <path>");
+    }
+    await manageData(path, command, file);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : e);
+    process.exit(1);
+  }
+  process.exit(0);
+}
 
-if (process.argv[2] === "reset-password") {
-  const m = db.get<{ id: number }>("SELECT id FROM members WHERE active AND name = ?", process.argv[3] ?? "");
+lockHouse(path, false);
+const db = new Db(path);
+
+if (command === "reset-password") {
+  const m = db.get<{ id: number }>("SELECT id FROM members WHERE active AND name = ?", file ?? "");
   if (!m) {
     console.error("Usage: reset-password <housemate's name>. No active housemate has that name.");
     process.exit(1);

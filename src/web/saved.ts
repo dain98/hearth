@@ -1,39 +1,79 @@
 import type { House } from "../shared/types.ts";
 
-// The last version of the house, to show when Hearth can't be reached. Signing out removes it.
 const KEY = "house";
-// Goes up with every sign-out, in any tab. A reply that was asked for before one must not bring the house back.
 const SIGN_OUTS = "sign-outs";
-// Another version of Hearth may expect a different shape. This file's address changes with every build.
+// The address changes with each build. Earlier builds also kept private payment and reminder details.
 const VERSION = import.meta.url;
+// At most 1 MiB of UTF-16. Never leave an older, smaller house behind when the new one won't fit.
+const MAX_CHARS = 512 * 1024;
+let localGeneration = 0;
+let channel: BroadcastChannel | undefined;
 
+/** Changes on sign-out and on sign-in, even if the same person signs straight back in. */
 export function signOuts() {
-  try { return Number(localStorage.getItem(SIGN_OUTS)); } catch { return 0; }
+  try { return Math.max(localGeneration, Number(localStorage.getItem(SIGN_OUTS)) || 0); } catch { return localGeneration; }
 }
 
-/** Keeps the house, unless someone has signed out since `asked`, when it was asked for. */
-export function save(house: House, asked: number) {
-  if (signOuts() !== asked) return;
-  try {
-    localStorage.setItem(KEY, JSON.stringify({ version: VERSION, house }));
-  } catch {
-    // Storage can be full or turned off. An old copy would be worse than none.
-    try { localStorage.removeItem(KEY); } catch { /* It's turned off. */ }
-  }
+export function watchSession(changed: () => void) {
+  const storage = (e: StorageEvent) => { if (e.key === SIGN_OUTS || e.key === null) changed(); };
+  // When storage is full or blocked, the other tabs still need to drop their open forms.
+  try { channel = new BroadcastChannel("hearth-session"); } catch { /* Not available in every browser. */ }
+  channel?.addEventListener("message", (e: MessageEvent<number>) => {
+    if (e.data > localGeneration) {
+      localGeneration = e.data;
+      changed();
+    }
+  });
+  addEventListener("storage", storage);
+  addEventListener("pageshow", changed);
+  addEventListener("hearth-session", changed);
+  return () => {
+    removeEventListener("storage", storage);
+    removeEventListener("pageshow", changed);
+    removeEventListener("hearth-session", changed);
+    channel?.close();
+    channel = undefined;
+  };
+}
+
+function clear() {
+  try { localStorage.removeItem(KEY); } catch { /* Storage is turned off. */ }
 }
 
 export function forget() {
-  try {
-    localStorage.setItem(SIGN_OUTS, String(signOuts() + 1));
-  } catch { /* Full or turned off. Removing still works when it's full. */ }
-  try { localStorage.removeItem(KEY); } catch { /* It's turned off. */ }
+  clear();
+  localGeneration = Math.max(Date.now(), signOuts() + 1);
+  try { localStorage.setItem(SIGN_OUTS, String(localGeneration)); } catch { /* Storage is turned off. */ }
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is same-origin and has no targetOrigin argument.
+  channel?.postMessage(localGeneration);
+  // The browser only sends storage events to the other tabs.
+  dispatchEvent(new Event("hearth-session"));
 }
 
 export function saved(): House | null {
   try {
-    const last = JSON.parse(localStorage.getItem(KEY) ?? "null") as { version: string; house: House } | null;
-    return last?.version === VERSION ? last.house : null;
-  } catch {
-    return null;
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return null;
+    if (raw.length <= MAX_CHARS) {
+      const last = JSON.parse(raw) as { version: string; generation: number; house: House };
+      if (last.version === VERSION && last.generation === signOuts()) return last.house;
+    }
+  } catch { /* Unreadable, or storage is turned off. */ }
+  clear();
+  return null;
+}
+
+export function save(house: House, generation: number) {
+  if (signOuts() !== generation) return;
+  const last = saved();
+  if (last && last.me.id !== house.me.id) return forget();
+  if (last && (last.version > house.version || (last.version === house.version && last.today >= house.today))) return;
+  const me = { id: house.me.id, ntfyTopic: null };
+  const members = house.members.map((m) => ({ ...m, paypal: null, venmo: null, zelle: null }));
+  const raw = JSON.stringify({ version: VERSION, generation, house: { ...house, me, members, ntfyServer: "" } });
+  if (signOuts() !== generation) return;
+  if (raw.length <= MAX_CHARS) {
+    try { localStorage.setItem(KEY, raw); return; } catch { /* Full or turned off. */ }
   }
+  clear();
 }

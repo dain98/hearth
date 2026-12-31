@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Member } from "../shared/types.ts";
-import { ApiError, call, useHouse, useTask } from "./api.ts";
+import { ApiError, useHouse, useTask, type MemberRequest } from "./api.ts";
 import { active, memberOf } from "./format.ts";
 import { ColorPicker } from "./ColorPicker.tsx";
 import { openImage, square, toJpeg } from "./photo.ts";
@@ -10,7 +10,7 @@ import { VisionSettings } from "./VisionSettings.tsx";
 import { Avatar, CopyField, CurrencySelect, Dialog, ErrorNote, Field, Icon, Person, PhotoButton, Remove } from "./ui.tsx";
 
 export function HousePage() {
-  const { house } = useHouse();
+  const { house, request } = useHouse();
   const me = memberOf(house, house.me.id);
   const [link, setLink] = useState<{ url: string; about: string } | null>(null);
   const [picked, setPicked] = useState<Member | null>(null);
@@ -18,7 +18,7 @@ export function HousePage() {
   const { busy, error, run } = useTask();
   const leaving = useTask();
   const makeLink = (path: string, about: string) => run(async () => {
-    const r = await call<{ path: string }>("POST", path);
+    const r = await request<{ path: string }>("POST", path);
     setLink({ url: location.origin + r.path, about });
   });
   return (
@@ -49,7 +49,7 @@ export function HousePage() {
             ))}
           </ul>
           <DeviceReminders />
-          <button className="text" disabled={leaving.busy} onClick={() => leaving.run(signOut)}>Sign out</button>
+          <button className="text" disabled={leaving.busy} onClick={() => leaving.run(() => signOut(request))}>Sign out</button>
           <ErrorNote>{leaving.error}</ErrorNote>
         </section>
       </div>
@@ -70,27 +70,28 @@ export function HousePage() {
   );
 }
 
-async function signOut() {
+async function signOut(request: MemberRequest) {
   // Only the server can end a sign-in, and that ends its reminders too.
-  await call("POST", "/logout").catch((e) => {
-    if (!(e instanceof ApiError) || e.status !== 401) throw new Error("Hearth can't be reached, so you're still signed in. Try again when you're connected.");
+  await request("POST", "/logout").catch((e) => {
+    if (e instanceof ApiError && e.status !== 0) throw e;
+    throw new Error("Hearth can't be reached, so you're still signed in. Try again when you're connected.");
   });
+  history.replaceState(null, "", "/");
   forget();
-  location.assign("/");
 }
 
 function DeviceReminders() {
-  const { house } = useHouse();
+  const { house, request } = useHouse();
   const [on, setOn] = useState<boolean | null>(null);
   const { busy, error, run } = useTask();
   const problem = whyNot();
-  useEffect(() => { void isOn().then(setOn, () => setOn(false)); }, []);
+  useEffect(() => { void isOn(request).then(setOn, () => setOn(false)); }, [request]);
   if (problem) return <small>{problem}</small>;
   const change = (to: boolean) => run(async () => {
-    if (!to) { await turnOff(); return setOn(false); }
-    await turnOn();
+    if (!to) { await turnOff(request); return setOn(false); }
+    await turnOn(request);
     setOn(true);
-    await call("POST", "/push/test");
+    await request("POST", "/push/test");
   });
   return (
     <div className="device">
@@ -135,15 +136,23 @@ function HouseSettings() {
 const plain = { maxLength: 100, autoComplete: "off", autoCapitalize: "none", spellCheck: false } as const;
 
 function YourSettings() {
-  const { house, act } = useHouse();
+  const { house, act, fromCache } = useHouse();
   const me = memberOf(house, house.me.id);
-  // Only sent once edited, or saving something else in an old tab would undo a newer name.
-  const [newName, setNewName] = useState<string | null>(null);
-  const name = newName ?? me.name;
-  const [color, setColor] = useState(me.color);
-  const [avatar, setAvatar] = useState(me.avatar);
-  const [topic, setTopic] = useState(house.me.ntfyTopic ?? "");
-  const [pay, setPay] = useState({ paypal: me.paypal ?? "", venmo: me.venmo ?? "", zelle: me.zelle ?? "" });
+  // Unedited fields follow refreshes. Never send them back from an older tab or an offline copy.
+  const current = {
+    name: me.name, color: me.color, avatar: me.avatar, ntfyTopic: house.me.ntfyTopic ?? "",
+    paypal: me.paypal ?? "", venmo: me.venmo ?? "", zelle: me.zelle ?? "",
+  };
+  const [edits, setEdits] = useState<Partial<typeof current>>({});
+  const { name, color, avatar, ntfyTopic, paypal, venmo, zelle } = { ...current, ...edits };
+  function edit<K extends keyof typeof current>(field: K, value: typeof current[K]) {
+    setEdits((previous) => {
+      const next = { ...previous, [field]: value };
+      if (value === current[field]) delete next[field];
+      return next;
+    });
+    setSaved(false);
+  }
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [saved, setSaved] = useState(false);
@@ -155,32 +164,33 @@ function YourSettings() {
   const server = house.ntfyServer.replace(/^https?:\/\//, "");
   return (
     <form onChange={() => setSaved(false)} onSubmit={save.onSubmit(async () => {
-      await act("PUT", "/me", { ...(newName !== null && { name }), color, ...(avatar !== me.avatar && { avatar }), ntfyTopic: topic, ...pay, ...(newPassword && { newPassword, currentPassword }) });
-      setNewName(null);
+      await act("PUT", "/me", { ...edits, ...(newPassword && { newPassword, currentPassword }) });
+      setEdits({});
       setCurrentPassword("");
       setNewPassword("");
       setSaved(true);
     })}>
-      <Field label="Your name" hint="You sign in with this too."><input required maxLength={24} autoComplete="username" value={name} onChange={(e) => setNewName(e.target.value)} /></Field>
+      <Field label="Your name" hint="You sign in with this too."><input required maxLength={24} autoComplete="username" value={name} onChange={(e) => edit("name", e.target.value)} /></Field>
       <div className="your-photo">
         <Avatar member={{ name: name.trim() || me.name, color, avatar }} />
         <div className="actions">
-          <PhotoButton look="text" label={avatar ? "Change photo" : "Add photo"} disabled={photo.busy} onPick={(file) => void photo.run(async () => { setAvatar(toJpeg(square(await openImage(file), 128), 0.85)); setSaved(false); })} />
-          {avatar && <button type="button" className="text" onClick={() => { setAvatar(null); setSaved(false); }}>Remove photo</button>}
+          <PhotoButton look="text" label={avatar ? "Change photo" : "Add photo"} disabled={photo.busy || save.busy} onPick={(file) => void photo.run(async () => edit("avatar", toJpeg(square(await openImage(file), 128), 0.85)))} />
+          {avatar && <button type="button" className="text" disabled={photo.busy || save.busy} onClick={() => edit("avatar", null)}>Remove photo</button>}
         </div>
         <small>{avatar === me.avatar ? "Shows on the rota, so housemates can tell turns apart." : "Save your settings to keep this change."}</small>
         <ErrorNote>{photo.error}</ErrorNote>
       </div>
-      <ColorPicker value={color} taken={taken} onChange={setColor} />
-      <fieldset className="pay">
+      <ColorPicker value={color} taken={taken} onChange={(v) => edit("color", v)} />
+      {fromCache && <small>Connect to see or change your payment details and ntfy topic.</small>}
+      <fieldset className="pay" disabled={fromCache}>
         <legend>How you get paid</legend>
-        <small>Housemates who owe you see these under Money.{house.currency !== "USD" && " Venmo and Zelle only show when the house uses US dollars."}</small>
-        <Field label="PayPal.Me name" hint="The part after paypal.me/"><input {...plain} value={pay.paypal} onChange={(e) => setPay({ ...pay, paypal: e.target.value })} /></Field>
-        <Field label="Venmo username"><input {...plain} value={pay.venmo} onChange={(e) => setPay({ ...pay, venmo: e.target.value })} /></Field>
-        <Field label="Zelle email or US phone"><input {...plain} value={pay.zelle} onChange={(e) => setPay({ ...pay, zelle: e.target.value })} /></Field>
+        <small>Only you and housemates who currently owe you money can see these details. Under Money, you can see how to pay the people you owe.{house.currency !== "USD" && " Venmo and Zelle only show when the house uses US dollars."}</small>
+        <Field label="PayPal.Me name" hint="The part after paypal.me/"><input {...plain} value={paypal} onChange={(e) => edit("paypal", e.target.value)} /></Field>
+        <Field label="Venmo username"><input {...plain} value={venmo} onChange={(e) => edit("venmo", e.target.value)} /></Field>
+        <Field label="Zelle email or US phone"><input {...plain} value={zelle} onChange={(e) => edit("zelle", e.target.value)} /></Field>
       </fieldset>
-      <Field label="Reminders by ntfy" hint={`Enter the topic you follow on ${server} in the ntfy app. Pick one nobody could guess. Leave it empty if you don't use ntfy.`}>
-        <input maxLength={64} autoComplete="off" autoCapitalize="none" spellCheck={false} value={topic} onChange={(e) => setTopic(e.target.value)} />
+      <Field label="Reminders by ntfy" hint={fromCache ? undefined : `Enter the topic you follow on ${server} in the ntfy app. Pick one nobody could guess. Leave it empty if you don't use ntfy.`}>
+        <input disabled={fromCache} maxLength={64} autoComplete="off" autoCapitalize="none" spellCheck={false} value={ntfyTopic} onChange={(e) => edit("ntfyTopic", e.target.value)} />
       </Field>
       {house.me.ntfyTopic && (
         <button type="button" className="quiet" disabled={test.busy} onClick={() => test.run(async () => { setTested(false); await act("POST", "/me/test-reminder"); setTested(true); })}>{tested ? "Test sent" : "Send a test"}</button>
@@ -191,7 +201,7 @@ function YourSettings() {
         {newPassword && <Field label="Current password"><input type="password" autoComplete="current-password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} /></Field>}
       </div>
       <ErrorNote>{save.error}</ErrorNote>
-      <button disabled={save.busy}>{saved ? "Saved" : "Save your settings"}</button>
+      <button disabled={save.busy || photo.busy}>{saved ? "Saved" : "Save your settings"}</button>
     </form>
   );
 }

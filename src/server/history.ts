@@ -1,0 +1,111 @@
+import type { HistoryEvent, HistoryPage, RecordedExpense } from "../shared/history.ts";
+import { currencyDigits } from "../shared/money.ts";
+import type { Db } from "./db.ts";
+
+// A change keeps the photo's id. Only the link to the current photo goes away on deletion.
+export const historyMigration = `
+  CREATE TABLE history_receipts (id INTEGER PRIMARY KEY, jpeg BLOB NOT NULL) STRICT;
+  INSERT INTO history_receipts SELECT expense_id, jpeg FROM receipts;
+  DROP TABLE receipts;
+  CREATE TABLE receipts (
+    expense_id INTEGER PRIMARY KEY REFERENCES expenses ON DELETE CASCADE,
+    receipt_id INTEGER NOT NULL REFERENCES history_receipts
+  ) STRICT;
+  INSERT INTO receipts SELECT id, id FROM history_receipts;
+
+  CREATE TABLE expense_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, expense_id INTEGER NOT NULL,
+    actor INTEGER REFERENCES members, actor_name TEXT, at TEXT NOT NULL, currency TEXT NOT NULL,
+    before_json TEXT, after_json TEXT, undo_of INTEGER UNIQUE REFERENCES expense_history,
+    CHECK (before_json IS NOT NULL OR after_json IS NOT NULL)
+  ) STRICT;
+  CREATE INDEX history_by_expense ON expense_history(expense_id, id);
+`;
+
+function linkReceipt(db: Db, expenseId: number, receiptId: number | null) {
+  if (receiptId === null) db.run("DELETE FROM receipts WHERE expense_id = ?", expenseId);
+  else db.run("INSERT OR REPLACE INTO receipts VALUES (?, ?)", expenseId, receiptId);
+}
+
+export function saveReceipt(db: Db, expenseId: number, photo: string | null | undefined) {
+  if (photo === undefined) return;
+  const id = photo === null ? null : db.run("INSERT INTO history_receipts (jpeg) VALUES (?)", Buffer.from(photo, "base64")).id;
+  linkReceipt(db, expenseId, id);
+}
+
+export function capture(db: Db, id: number): RecordedExpense {
+  const e = db.get<Omit<RecordedExpense, "shares" | "isPayment" | "hasReceipt"> & { isPayment: number }>(`
+    SELECT e.id, e.revision, e.description, e.note, e.amount, e.payer_id AS payerId, m.name AS payerName,
+           e.date, e.is_payment AS isPayment, r.receipt_id AS receiptId
+    FROM expenses e JOIN members m ON m.id = e.payer_id LEFT JOIN receipts r ON r.expense_id = e.id
+    WHERE e.id = ?`, id)!;
+  const shares = db.all<RecordedExpense["shares"][number]>(`
+    SELECT s.member_id AS memberId, m.name, s.amount FROM shares s JOIN members m ON m.id = s.member_id
+    WHERE s.expense_id = ? ORDER BY s.member_id`, id);
+  return { ...e, isPayment: !!e.isPayment, hasReceipt: e.receiptId !== null, shares };
+}
+
+export function record(db: Db, actor: number | null, now: Date, before: RecordedExpense | null, after: RecordedExpense | null, undoOf: number | null = null) {
+  db.run(`INSERT INTO expense_history (expense_id, actor, actor_name, at, currency, before_json, after_json, undo_of)
+    SELECT ?, ?, (SELECT name FROM members WHERE id = ?), ?, currency, ?, ?, ? FROM house`,
+    (after ?? before)!.id, actor, actor, now.toISOString(), before && JSON.stringify(before), after && JSON.stringify(after), undoOf);
+}
+
+type Row = Omit<HistoryEvent, "before" | "after" | "canUndo"> & {
+  before: string | null; after: string | null; latest: number; revision: number | null; currentCurrency: string;
+};
+const eventQuery = `
+  SELECT h.id, h.actor, h.actor_name AS actorName, h.at, h.currency, h.undo_of AS undoOf,
+         h.before_json AS before, h.after_json AS after, e.revision, (SELECT currency FROM house) AS currentCurrency,
+         NOT EXISTS (SELECT 1 FROM expense_history newer WHERE newer.expense_id = h.expense_id AND newer.id > h.id) AS latest
+  FROM expense_history h LEFT JOIN expenses e ON e.id = h.expense_id`;
+
+const contribution = (e: RecordedExpense | null, id: number) =>
+  (e?.payerId === id ? e.amount : 0) - (e?.shares.find((s) => s.memberId === id)?.amount ?? 0);
+
+function readEvents(db: Db, rows: Row[]): HistoryEvent[] {
+  const departed = db.all<{ id: number; amount: number }>(`
+    SELECT m.id, COALESCE(b.amount, 0) AS amount FROM members m
+    LEFT JOIN balances b ON b.member_id = m.id WHERE NOT m.active`);
+  return rows.map(({ before, after, latest, revision, currentCurrency, ...event }) => {
+    const old: RecordedExpense | null = before && JSON.parse(before);
+    const saved: RecordedExpense | null = after && JSON.parse(after);
+    const canUndo = !!old && !event.undoOf && !!latest && revision === (saved?.revision ?? null)
+      && currencyDigits(event.currency) === currencyDigits(currentCurrency)
+      && departed.every(({ id, amount }) => {
+        // Someone who left can move towards zero but not past it, in either direction.
+        const next = amount + contribution(old, id) - contribution(saved, id);
+        return next >= Math.min(amount, 0) && next <= Math.max(amount, 0);
+      });
+    return { ...event, before: old, after: saved, canUndo };
+  });
+}
+
+const PAGE = 50;
+export function history(db: Db, beforeId = Number.MAX_SAFE_INTEGER): HistoryPage {
+  const rows = db.all<Row>(`${eventQuery} WHERE h.id < ? ORDER BY h.id DESC LIMIT ?`, beforeId, PAGE + 1);
+  const more = rows.length > PAGE;
+  if (more) rows.pop();
+  return { events: readEvents(db, rows), more };
+}
+
+/** Recheck eligibility and append the reversal in the same transaction as the restore. */
+export function undo(db: Db, eventId: number, actor: number, now: Date): boolean {
+  const [event] = readEvents(db, db.all<Row>(`${eventQuery} WHERE h.id = ?`, eventId));
+  if (!event?.canUndo) return false;
+  const e = event.before!;
+  if (event.after) {
+    db.run("UPDATE expenses SET description = ?, note = ?, amount = ?, payer_id = ?, date = ? WHERE id = ?",
+      e.description, e.note, e.amount, e.payerId, e.date, e.id);
+    db.run("DELETE FROM shares WHERE expense_id = ?", e.id);
+  } else {
+    // A restored payment must be visible to duplicate checks on screens opened while it was missing.
+    db.run("UPDATE house SET ledger = ledger + 1");
+    db.run(`INSERT INTO expenses (id, description, note, amount, payer_id, date, is_payment, entry)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ledger FROM house`, e.id, e.description, e.note, e.amount, e.payerId, e.date, Number(e.isPayment));
+  }
+  for (const s of e.shares) db.run("INSERT INTO shares VALUES (?, ?, ?)", e.id, s.memberId, s.amount);
+  if (e.receiptId !== (event.after?.receiptId ?? null)) linkReceipt(db, e.id, e.receiptId);
+  record(db, actor, now, event.after, capture(db, e.id), eventId);
+  return true;
+}

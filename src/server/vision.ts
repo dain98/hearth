@@ -19,6 +19,8 @@ const answer = z.object({ shop: z.string().nullish(), total: z.union([z.string()
 export async function readReceipt(vision: Vision, jpeg: string, currency: string, today: string): Promise<ReceiptFacts> {
   const res = await fetch(`${vision.url}/chat/completions`, {
     method: "POST",
+    // Consent covers this service, not a redirect that would replay the photo elsewhere.
+    redirect: "error",
     headers: { "content-type": "application/json", ...(vision.key && { authorization: `Bearer ${vision.key}` }) },
     body: JSON.stringify({
       model: vision.model,

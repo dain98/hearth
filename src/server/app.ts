@@ -12,12 +12,13 @@ import { turnInReturn, type Invite, type Session } from "../shared/types.ts";
 import { checkPassword, createInvite, createSession, hashPassword, hashToken, SESSION_DAYS } from "./auth.ts";
 import type { Db } from "./db.ts";
 import * as house from "./house.ts";
+import { capture, history, record, saveReceipt, undo } from "./history.ts";
 import { devicesOf, isPushService, publicKey, sendPush } from "./push.ts";
 import { sendNtfy, type Ntfy } from "./reminders.ts";
 import { listModels, readReceipt } from "./vision.ts";
 
 type Env = { Variables: { me: number } };
-type MemberRow = { id: number; name: string; password_hash: string; is_host: number };
+type MemberRow = { id: number; name: string; color: string; password_hash: string; is_host: number };
 
 const fail = (status: 400 | 401 | 403 | 404 | 409 | 415 | 429 | 502 | 503, message: string) => new HTTPException(status, { message });
 
@@ -43,7 +44,7 @@ const visionService = z.object({
   key: z.string().trim().max(400).regex(/^[\x21-\x7e]*$/, "That API key has characters it can't have. Copy it again.").optional(),
 });
 const visionInput = visionService.extend({ model: text("The model's name", 120) });
-const scanInput = z.object({ image: photo(5_500_000).pipe(z.string("Send a photo.")), sample: z.boolean().default(false) });
+const scanInput = z.object({ image: photo(5_500_000).pipe(z.string("Send a photo.")), provider: z.string(), sample: z.boolean().default(false) });
 const meInput = z.object({
   // Optional, because a tab left open from before names could be changed doesn't send it.
   name: person.shape.name.optional(),
@@ -57,7 +58,7 @@ const meInput = z.object({
   zelle: z.string().trim().max(100).regex(/^$|^[^\s@]+@[^\s@]+\.[^\s@]+$|^\+?1?[\s().-]*\d{3}[\s().-]*\d{3}[\s.-]*\d{4}$/, "Enter the email or US phone number you use for Zelle.").transform((s) => s || null),
   newPassword: password.optional(),
   currentPassword: z.string().max(200).optional(),
-});
+}).partial();
 const every = z.int().min(1, "Enter how often it repeats.").max(52, "Enter 52 or less.");
 const schedule = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("week"), every, days: z.array(z.int().min(0).max(6)).min(1, "Pick at least one day.").transform((d) => [...new Set(d)].sort()) }),
@@ -71,15 +72,15 @@ const split = z.union([z.object({ equally: ids }), z.object({ exactly: shares })
 /** Left out by pages opened before notes existed, which mustn't clear one. */
 const moneyNote = z.string().trim().max(500, "The note is too long.").optional();
 const expenseInput = z.object({
-  description: text("The description"), note: moneyNote, amount, payerId: id, date, receipt: photo(5_500_000), split,
+  description: text("The description"), note: moneyNote, amount, payerId: id, date, receipt: photo(5_500_000), split, members: ids.optional(),
 });
 /** `after` is the ledger number on the sender's screen when they started. */
 const paymentInput = z.object({ from: id, to: id, amount, after: id });
-const billInput = z.object({ description: text("The description"), note: moneyNote, amount, payerId: id, day: z.int().min(1).max(31), split: z.union([split, z.object({ percentages: shares })]) });
+const billInput = z.object({ description: text("The description"), note: moneyNote, amount, payerId: id, day: z.int().min(1).max(31), members: ids.optional(), split: z.union([split, z.object({ percentages: shares })]) });
 const MAX_DAYS = 730;
 const noteInput = z.object({ title: text("The title", 80), body: z.string().max(5000, "The note is too long.") });
 const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(MAX_DAYS, "Enter two years or less.") });
-const boughtInput = z.object({ amount: amount.nullable() });
+const boughtInput = z.object({ amount: amount.nullable(), members: ids.optional() });
 const pushInput = z.object({
   endpoint: z.string().max(1000).refine(isPushService, "This browser's notification service isn't one Hearth can use."),
   // A point on the curve, uncompressed, and 16 random bytes.
@@ -109,6 +110,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
   };
   const read = async <T extends z.ZodType>(c: Context, schema: T): Promise<z.output<T>> => {
     const parsed = schema.safeParse(await c.req.json().catch(() => null));
+    // A slow request body can outlive a sign-out, password reset or removal.
+    if (c.get("me") && sessionMember(c) !== c.get("me")) throw fail(401, "Sign in again to continue.");
     if (!parsed.success) throw fail(400, parsed.error.issues[0]!.message);
     return parsed.data;
   };
@@ -141,8 +144,45 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
       httpOnly: true, sameSite: "Strict", path: "/", maxAge: SESSION_DAYS * 86_400,
       secure: isHttps(c),
     });
-  const state = (c: Context<Env>) => c.json(house.snapshot(db, c.get("me"), clock(), ntfy.url));
   const now = () => house.today(db, clock());
+  const state = (c: Context<Env>) => {
+    const me = c.get("me");
+    const time = clock();
+    if (sessionMember(c) !== me) throw fail(401, "Sign in again to continue.");
+    if (c.req.method === "GET" && c.req.header("if-none-match")) {
+      const today = house.today(db, time);
+      house.postBills(db, today, time);
+      const tag = `"${me}:${house.houseRow(db)!.version}:${today}"`;
+      if (c.req.header("if-none-match") === tag) return c.body(null, 304, { etag: tag });
+    }
+    const h = house.snapshot(db, me, time, ntfy.url);
+    return c.json(h, 200, { etag: `"${me}:${h.version}:${h.today}"` });
+  };
+  const unchanged = (c: Context, table: "expenses" | "chores" | "bills" | "supplies") => {
+    const row = db.get<{ revision: number }>(`SELECT revision FROM ${table} WHERE id = ?`, param(c));
+    found(row);
+    if (c.req.header("if-match") !== `"${row!.revision}"`) throw fail(409, "This changed while you had it open. Close it and open the latest version.");
+  };
+  const sameMembers = (seen?: number[]) => {
+    if (seen && seen.join() !== house.activeIds(db).join()) throw fail(409, "The housemates have changed. Open this again to check the split.");
+  };
+  // Keep the operation and its effect together. A lost response mustn't charge the house twice.
+  const once = (c: Context<Env>, input: unknown, write: () => void) => {
+    const key = c.req.header("idempotency-key");
+    if (!key || !/^[\w-]{1,128}$/.test(key)) throw fail(400, "Update or refresh Hearth before recording this purchase or payment.");
+    const me = c.get("me");
+    const fingerprint = hashToken(JSON.stringify([c.req.path, input]));
+    db.tx(() => {
+      const prior = db.get<{ fingerprint: string }>("SELECT fingerprint FROM operations WHERE member_id = ? AND key = ?", me, key);
+      if (prior) {
+        if (prior.fingerprint !== fingerprint) throw fail(409, "The original purchase was saved. Check Money before adding another.");
+        return;
+      }
+      write();
+      db.run("INSERT INTO operations VALUES (?, ?, ?)", me, key, fingerprint);
+    });
+    return state(c);
+  };
 
   app.onError((e, c) => {
     if (e instanceof HTTPException) return c.json({ error: e.message }, e.status);
@@ -213,7 +253,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
       countTry(key, "Too many tries. Wait 15 minutes, or ask the host for a reset link.");
       const m = db.get<MemberRow>("SELECT * FROM members WHERE active AND name = ?", input.name);
       const right = await checkPassword(input.password, m?.password_hash ?? await nobody);
-      if (!m || !right) throw fail(401, "That name and password don't match.");
+      if (!m || !right || member(m.id)?.password_hash !== m.password_hash) throw fail(401, "That name and password don't match.");
       uncountTry(key);
       signIn(c, m.id);
       return c.json({});
@@ -247,6 +287,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
       if (row.member_id !== null) {
         found(db.run("UPDATE members SET password_hash = ? WHERE id = ? AND active", hash, row.member_id).changes);
         db.run("DELETE FROM sessions WHERE member_id = ?", row.member_id);
+        db.run("DELETE FROM invites WHERE member_id = ?", row.member_id);
         return row.member_id;
       }
       needFree(input.name, input.color);
@@ -262,6 +303,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
   app.use("/api/*", async (c, next) => {
     const me = sessionMember(c);
     if (!me) throw fail(401, "Sign in again to continue.");
+    const expected = c.req.header("x-hearth-member");
+    if (expected && expected !== String(me)) throw fail(409, "You're signed in as someone else. Refresh before continuing.");
     c.set("me", me);
     await next();
   });
@@ -309,9 +352,9 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     return state(c);
   });
   app.post("/api/receipts/read", async (c) => {
-    const { image, sample } = await read(c, scanInput);
+    const { image, provider, sample } = await read(c, scanInput);
     const h = house.houseRow(db)!;
-    if (!h.vision_url) throw fail(409, "No vision model is set up.");
+    if (!h.vision_url || provider !== h.vision_url) throw fail(409, "Receipt scanning settings changed. Check the service before scanning again.");
     // The sample's total has no decimals, so it's read the same way in any currency.
     const facts = await readReceipt({ url: h.vision_url, model: h.vision_model!, key: h.vision_key }, image, sample ? "JPY" : h.currency, now()).catch((e: Error) => {
       console.error("Receipt model:", e.message);
@@ -332,10 +375,15 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
       hash = await hashPassword(input.newPassword);
     }
     db.tx(() => {
-      needFree(input.name ?? null, input.color, me.id);
-      db.run("UPDATE members SET name = ?, color = ?, ntfy_topic = ?, paypal = ?, venmo = ?, zelle = ?, password_hash = ? WHERE id = ?", input.name ?? me.name, input.color, input.ntfyTopic, input.paypal, input.venmo, input.zelle, hash, me.id);
-      if (input.avatar !== undefined) db.run("UPDATE members SET avatar = ? WHERE id = ?", input.avatar, me.id);
-      if (input.newPassword) db.run("DELETE FROM sessions WHERE member_id = ? AND token_hash != ?", me.id, hashToken(getCookie(c, cookieName(c))!));
+      if (sessionMember(c) !== me.id || member(me.id)?.password_hash !== me.password_hash) throw fail(401, "Sign in again to continue.");
+      if (input.name !== undefined || input.color !== undefined) needFree(input.name ?? null, input.color ?? me.color, me.id);
+      const fields = { name: input.name, color: input.color, avatar: input.avatar, ntfy_topic: input.ntfyTopic, paypal: input.paypal, venmo: input.venmo, zelle: input.zelle, password_hash: input.newPassword ? hash : undefined };
+      const changes = Object.entries(fields).filter((pair): pair is [string, string | null] => pair[1] !== undefined);
+      if (changes.length) db.run(`UPDATE members SET ${changes.map(([field]) => `${field} = ?`).join(", ")} WHERE id = ?`, ...changes.map(([, value]) => value), me.id);
+      if (input.newPassword) {
+        db.run("DELETE FROM sessions WHERE member_id = ? AND token_hash != ?", me.id, hashToken(getCookie(c, cookieName(c))!));
+        db.run("DELETE FROM invites WHERE member_id = ?", me.id);
+      }
     });
     return state(c);
   });
@@ -390,7 +438,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     found(leaving);
     const { id: leavingId, name } = leaving!;
     if (leavingId === c.get("me")) throw fail(400, "The host can't leave the house.");
-    house.postBills(db, now());
+    house.postBills(db, now(), clock());
     db.tx(() => {
       if (house.balances(db).get(leavingId)) throw fail(409, `Settle up with ${name} first, under Money.`);
       const bill = db.get<{ description: string }>("SELECT description FROM bills WHERE payer_id = ?", leavingId);
@@ -415,16 +463,19 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
   });
   app.put("/api/chores/:id", async (c) => {
     const input = await read(c, choreInput);
+    unchanged(c, "chores");
     needActive(input.rotation);
     db.tx(() => found(house.updateChore(db, param(c), input, now())));
     return state(c);
   });
   app.delete("/api/chores/:id", (c) => {
+    unchanged(c, "chores");
     found(db.run("DELETE FROM chores WHERE id = ?", param(c)).changes);
     return state(c);
   });
   app.put("/api/chores/:id/turns/:due", async (c) => {
     const input = await read(c, turnInput);
+    unchanged(c, "chores");
     const chore = house.getChores(db, now()).find((x) => x.id === param(c));
     found(chore);
     const due = c.req.param("due");
@@ -455,41 +506,65 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     if (shares.reduce((t, s) => t + s.amount, 0) !== amount) throw fail(400, "The shares don't add up to the total.");
     return shares;
   };
-  const readExpense = async (c: Context) => {
-    const { split, receipt: photo, ...e } = await read(c, expenseInput);
+  const writeExpense = (c: Context<Env>, input: z.output<typeof expenseInput>, expenseId?: number) => {
+    const { split, receipt, members, ...e } = input;
+    sameMembers(members);
     const shares = readShares(split, e.amount, e.payerId);
-    needKnown([e.payerId, ...shares.map((s) => s.memberId)]);
-    return { expense: { ...e, shares }, photo };
+    const before = expenseId === undefined ? null : capture(db, expenseId);
+    if (before?.isPayment) throw fail(409, "A payment can't be changed into an expense.");
+    const involved = new Set(before ? [before.payerId, ...before.shares.map((s) => s.memberId)] : []);
+    needActive([e.payerId, ...shares.map((s) => s.memberId)].filter((m) => !involved.has(m)));
+    const saved = house.saveExpense(db, { ...e, shares }, expenseId);
+    saveReceipt(db, saved, receipt);
+    record(db, c.get("me"), clock(), before, capture(db, saved));
   };
-  const saveReceipt = (expenseId: number, photo: string | null | undefined) => {
-    if (photo === null) db.run("DELETE FROM receipts WHERE expense_id = ?", expenseId);
-    else if (photo) db.run("INSERT OR REPLACE INTO receipts VALUES (?, ?)", expenseId, Buffer.from(photo, "base64"));
-  };
+  app.get("/api/expenses", (c) => {
+    const cursor = z.object({ beforeDate: date, beforeId: z.coerce.number().int().positive(), version: z.coerce.number().int() }).safeParse(c.req.query());
+    if (!cursor.success) throw fail(400, "Choose where to continue in Spending.");
+    const { beforeDate, beforeId, version } = cursor.data;
+    if (version !== house.houseRow(db)!.version) throw fail(409, "The house has changed. Open older spending again.");
+    return c.json(house.spending(db, { date: beforeDate, id: beforeId }));
+  });
   app.post("/api/expenses", async (c) => {
-    const { expense, photo } = await readExpense(c);
-    needActive([expense.payerId, ...expense.shares.map((s) => s.memberId)]);
-    db.tx(() => saveReceipt(house.saveExpense(db, expense), photo));
-    return state(c);
+    const input = await read(c, expenseInput);
+    return once(c, input, () => writeExpense(c, input));
   });
   app.put("/api/expenses/:id", async (c) => {
-    const { expense, photo } = await readExpense(c);
+    const input = await read(c, expenseInput);
     db.tx(() => {
-      found(db.get("SELECT 1 FROM expenses WHERE id = ? AND NOT is_payment", param(c)));
-      saveReceipt(house.saveExpense(db, expense, param(c)), photo);
+      unchanged(c, "expenses");
+      writeExpense(c, input, param(c));
     });
     return state(c);
   });
-  app.get("/api/expenses/:id/receipt", (c) => {
-    const row = db.get<{ jpeg: Uint8Array<ArrayBuffer> }>("SELECT jpeg FROM receipts WHERE expense_id = ?", param(c));
+  app.get("/api/history", (c) => {
+    const before = c.req.query("beforeId");
+    if (before !== undefined && !Number.isSafeInteger(Number(before))) throw fail(400, "Invalid history position.");
+    return c.json(history(db, before === undefined ? undefined : Number(before)));
+  });
+  app.post("/api/history/:id/undo", (c) => {
+    db.tx(() => {
+      if (!undo(db, param(c), c.get("me"), clock())) throw fail(409, "That change can't be undone now. Check the latest history.");
+    });
+    return state(c);
+  });
+  app.on("GET", ["/api/expenses/:id/receipt", "/api/history/:id/receipt"], (c) => {
+    const row = db.get<{ jpeg: Uint8Array<ArrayBuffer> }>(c.req.path.startsWith("/api/history/")
+      ? "SELECT jpeg FROM history_receipts WHERE id = ?"
+      : "SELECT jpeg FROM history_receipts JOIN receipts ON receipt_id = id WHERE expense_id = ?", param(c));
     found(row);
     return c.body(row!.jpeg, 200, { "content-type": "image/jpeg", "x-content-type-options": "nosniff" });
   });
   app.delete("/api/expenses/:id", (c) => {
-    found(db.run("DELETE FROM expenses WHERE id = ?", param(c)).changes);
+    db.tx(() => {
+      unchanged(c, "expenses");
+      const before = capture(db, param(c));
+      db.run("DELETE FROM expenses WHERE id = ?", param(c));
+      record(db, c.get("me"), clock(), before, null);
+    });
     return state(c);
   });
-  app.post("/api/payments", async (c) => {
-    const p = await read(c, paymentInput);
+  const pay = (c: Context<Env>, p: z.output<typeof paymentInput>) => {
     if (p.from === p.to) throw fail(400, "Pick two different housemates.");
     needKnown([p.from, p.to]);
     // Someone who has left can only settle what's still open, not end up owing or owed something new.
@@ -502,29 +577,34 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     const twice = db.get("SELECT 1 FROM expenses e JOIN shares s ON s.expense_id = e.id WHERE is_payment AND e.entry > ? AND payer_id = ? AND s.member_id = ? AND e.amount = ?", p.after, p.from, p.to, p.amount);
     if (twice) throw fail(409, "Someone just recorded that same payment. If this is another one, start again.");
     const { amount } = p;
-    db.tx(() => house.saveExpense(db, {
+    const saved = house.saveExpense(db, {
       description: "Payment", payerId: p.from, date: now(), isPayment: true, amount,
       shares: [{ memberId: p.to, amount }],
-    }));
-    return state(c);
+    });
+    record(db, c.get("me"), clock(), null, capture(db, saved));
+  };
+  app.post("/api/payments", async (c) => {
+    const p = await read(c, paymentInput);
+    return once(c, p, () => pay(c, p));
   });
 
-  const readBill = async (c: Context) => {
-    const b = await read(c, billInput);
+  const checkBill = (b: z.output<typeof billInput>) => {
+    sameMembers(b.members);
     needActive([b.payerId, ...readShares(b.split, b.amount, b.payerId).map((s) => s.memberId)]);
-    return b;
   };
   app.post("/api/bills", async (c) => {
-    const b = await readBill(c);
-    db.tx(() => {
+    const b = await read(c, billInput);
+    return once(c, b, () => {
+      checkBill(b);
       const { id: billId } = db.run("INSERT INTO bills (description, note, amount, payer_id, day, next_on) VALUES (?, ?, ?, ?, ?, ?)", b.description, b.note ?? "", b.amount, b.payerId, b.day, firstMonthly(now(), b.day));
       house.setBillSplit(db, billId, b.split);
     });
-    return state(c);
   });
   app.put("/api/bills/:id", async (c) => {
-    const b = await readBill(c);
-    house.postBills(db, now());
+    const b = await read(c, billInput);
+    unchanged(c, "bills");
+    checkBill(b);
+    house.postBills(db, now(), clock());
     db.tx(() => {
       const old = db.get<{ day: number; next_on: string }>("SELECT day, next_on FROM bills WHERE id = ?", param(c));
       found(old);
@@ -536,7 +616,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     return state(c);
   });
   app.delete("/api/bills/:id", (c) => {
-    house.postBills(db, now());
+    unchanged(c, "bills");
+    house.postBills(db, now(), clock());
     found(db.run("DELETE FROM bills WHERE id = ?", param(c)).changes);
     return state(c);
   });
@@ -548,14 +629,17 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
   });
   app.put("/api/supplies/:id", async (c) => {
     const s = await read(c, supplyInput);
+    unchanged(c, "supplies");
     found(db.run("UPDATE supplies SET name = ?, lasts_days = ? WHERE id = ?", s.name, s.lastsDays, param(c)).changes);
     return state(c);
   });
   app.delete("/api/supplies/:id", (c) => {
+    unchanged(c, "supplies");
     found(db.run("DELETE FROM supplies WHERE id = ?", param(c)).changes);
     return state(c);
   });
   app.post("/api/supplies/:id/out", (c) => {
+    unchanged(c, "supplies");
     const s = db.get<{ lasts_days: number; stocked_on: string; is_out: number }>("SELECT * FROM supplies WHERE id = ?", param(c));
     found(s);
     if (!s!.is_out) {
@@ -566,15 +650,20 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     return state(c);
   });
   app.post("/api/supplies/:id/bought", async (c) => {
-    const { amount: cost } = await read(c, boughtInput);
+    const input = await read(c, boughtInput);
     const me = c.get("me");
-    db.tx(() => {
+    return once(c, input, () => {
+      unchanged(c, "supplies");
+      const { amount: cost, members } = input;
+      if (cost) sameMembers(members);
       const s = db.get<{ name: string }>("SELECT name FROM supplies WHERE id = ?", param(c));
       found(s);
       db.run("UPDATE supplies SET stocked_on = ?, is_out = 0 WHERE id = ?", now(), param(c));
-      if (cost) house.saveExpense(db, { description: s!.name, amount: cost, payerId: me, date: now(), shares: splitEqually(cost, house.activeIds(db), me) });
+      if (cost) {
+        const saved = house.saveExpense(db, { description: s!.name, amount: cost, payerId: me, date: now(), shares: splitEqually(cost, house.activeIds(db), me) });
+        record(db, me, clock(), null, capture(db, saved));
+      }
     });
-    return state(c);
   });
 
   app.post("/api/notes", async (c) => {

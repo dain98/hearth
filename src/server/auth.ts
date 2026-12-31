@@ -29,7 +29,7 @@ export function createSession(db: Db, memberId: number, now: number) {
 /** A single-use link, valid for a week. With a member id it resets that password. */
 export function createInvite(db: Db, memberId: number | null, now: number) {
   const token = newToken();
-  db.run("DELETE FROM invites WHERE expires_at < ?", now);
+  db.run("DELETE FROM invites WHERE expires_at < ? OR member_id = ?", now, memberId);
   db.run("INSERT INTO invites VALUES (?, ?, ?)", hashToken(token), memberId, now + 7 * DAY);
   return `/join/${token}`;
 }
