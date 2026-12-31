@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Supply } from "../shared/types.ts";
-import { useHouse, useTask } from "./api.ts";
+import { useHouse, useOperationKey, useTask } from "./api.ts";
 import { active, list } from "./format.ts";
 import { AddButton, Dialog, ErrorNote, Field, MoneyField, readMoney, Remove } from "./ui.tsx";
 
@@ -27,7 +27,7 @@ export function SuppliesPage() {
             <div className="bolt"><i style={{ width: `${(100 * s.daysLeft) / s.lastsDays}%` }} /></div>
             <span className="status">{status(s)}</span>
             <div className="actions">
-              {!s.out && <button className="quiet" disabled={busy} onClick={() => run(() => act("POST", `/supplies/${s.id}/out`))}>It's run out</button>}
+              {!s.out && <button className="quiet" disabled={busy} onClick={() => run(() => act("POST", `/supplies/${s.id}/out`, undefined, { revision: s.revision }))}>It's run out</button>}
               <button className={s.needed ? "" : "quiet"} onClick={() => setBuying(s)}>Bought it</button>
             </div>
           </li>
@@ -43,11 +43,13 @@ function BoughtDialog({ supply, onClose }: { supply: Supply; onClose: () => void
   const { house, act } = useHouse();
   const [amount, setAmount] = useState("");
   const { busy, error, onSubmit } = useTask();
-  const count = active(house).length;
+  const key = useOperationKey();
+  const [members] = useState(() => active(house).map((m) => m.id));
+  const count = members.length;
   return (
     <Dialog title={`Bought ${supply.name.toLowerCase()}`} onClose={onClose}>
       <form onSubmit={onSubmit(async () => {
-        await act("POST", `/supplies/${supply.id}/bought`, { amount: amount.trim() ? readMoney(amount, house.currency) : null });
+        await act("POST", `/supplies/${supply.id}/bought`, { amount: amount.trim() ? readMoney(amount, house.currency) : null, members }, { revision: supply.revision, key: key() });
         onClose();
       })}>
         <MoneyField label="What did you pay?" required={false} value={amount} onChange={setAmount}
@@ -69,11 +71,11 @@ function SupplyDialog({ supply, onBought, onClose }: { supply: Supply | null; on
       {supply && (
         <div className="actions">
           <button disabled={busy} onClick={onBought}>Bought it</button>
-          {!supply.out && <button className="quiet" disabled={busy} onClick={() => run(async () => { await act("POST", `/supplies/${supply.id}/out`); onClose(); })}>It's run out</button>}
+          {!supply.out && <button className="quiet" disabled={busy} onClick={() => run(async () => { await act("POST", `/supplies/${supply.id}/out`, undefined, { revision: supply.revision }); onClose(); })}>It's run out</button>}
         </div>
       )}
       <form onSubmit={onSubmit(async () => {
-        await act(supply ? "PUT" : "POST", supply ? `/supplies/${supply.id}` : "/supplies", { name, lastsDays: Number(days) });
+        await act(supply ? "PUT" : "POST", supply ? `/supplies/${supply.id}` : "/supplies", { name, lastsDays: Number(days) }, { revision: supply?.revision });
         onClose();
       })}>
         <Field label="Item"><input required maxLength={40} placeholder="Dishwasher tablets" value={name} onChange={(e) => setName(e.target.value)} /></Field>
@@ -83,7 +85,7 @@ function SupplyDialog({ supply, onBought, onClose }: { supply: Supply | null; on
         <ErrorNote>{error}</ErrorNote>
         <button className={supply ? "quiet" : undefined} disabled={busy}>{supply ? "Save item" : "Add item"}</button>
       </form>
-      {supply && <Remove label="Delete item" confirm={`Stop tracking ${supply.name}?`} path={`/supplies/${supply.id}`} onDone={onClose} />}
+      {supply && <Remove label="Delete item" confirm={`Stop tracking ${supply.name}?`} path={`/supplies/${supply.id}`} revision={supply.revision} onDone={onClose} />}
     </Dialog>
   );
 }

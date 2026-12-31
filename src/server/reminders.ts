@@ -31,7 +31,7 @@ export async function sendReminders(db: Db, ntfy: Ntfy, now: Date, post: typeof 
   const house = houseRow(db);
   if (!house) return;
   const { date, hour } = localNow(house.timezone, now);
-  postBills(db, date);
+  postBills(db, date, now);
   if (hour < house.reminder_hour) return;
   const waiting = db.all<{ id: number; ntfy_topic: string | null }>(
     "SELECT id, ntfy_topic FROM members WHERE active AND (reminded_on IS NULL OR reminded_on < ?)", date,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ReceiptFacts } from "../shared/receipt.ts";
 import type { VisionModels } from "../shared/types.ts";
 import { modelAddress } from "../shared/vision.ts";
-import { call, useHouse, useTask } from "./api.ts";
+import { useHouse, useTask } from "./api.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { toJpeg } from "./photo.ts";
 import { ErrorNote, Field } from "./ui.tsx";
@@ -33,7 +33,7 @@ function sampleReceipt() {
 }
 
 export function VisionSettings() {
-  const { house, act } = useHouse();
+  const { house, act, request } = useHouse();
   const saved = house.vision;
   const [service, setService] = useState(!saved ? OFF : SERVICES.find((s) => s.url === saved.url)?.url ?? OTHER);
   const [url, setUrl] = useState(saved?.url ?? "");
@@ -51,9 +51,9 @@ export function VisionSettings() {
   const { busy: looking, error: problem, found } = lookup.access === access ? lookup : { busy: false, error: "", found: null };
   const findModels = useCallback(async () => {
     setLookup({ access, busy: true, error: "", found: null });
-    const result = await call<VisionModels>("POST", "/house/vision/models", JSON.parse(access)).then((models) => ({ error: "", found: models }), (e: Error) => ({ error: e.message, found: null }));
+    const result = await request<VisionModels>("POST", "/house/vision/models", JSON.parse(access)).then((models) => ({ error: "", found: models }), (e: Error) => ({ error: e.message, found: null }));
     setLookup((l) => (l.access === access ? { access, busy: false, ...result } : l));
-  }, [access]);
+  }, [access, request]);
   // Known services are looked up as soon as there's a key. An address someone is still typing waits for the button.
   const known = SERVICES.some((s) => s.url === url);
   const ready = service !== OFF && choosing && known && (local || keepsKey || key.length >= 16);
@@ -73,7 +73,7 @@ export function VisionSettings() {
       await act("PUT", "/house/vision", { ...JSON.parse(access), model });
       setKey("");
       setChoosing(false);
-      const facts = await call<ReceiptFacts>("POST", "/receipts/read", { image: sampleReceipt(), sample: true });
+      const facts = await request<ReceiptFacts>("POST", "/receipts/read", { image: sampleReceipt(), sample: true, provider: modelAddress(url) });
       if (facts.amount !== 1073) throw new Error("Saved, but the model misread a simple test receipt. Try one that's made for images.");
       setResult("Saved. It read a test receipt correctly.");
     })}>
