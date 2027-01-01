@@ -209,6 +209,7 @@ export const migrations = [
     payment_id INTEGER NOT NULL, expense_id INTEGER NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0),
     PRIMARY KEY (expense_id, payment_id)
   ) STRICT;
+  CREATE INDEX items_by_payment ON payment_items(payment_id, expense_id);
   CREATE INDEX shares_by_member ON shares(member_id, expense_id);
   `,
 ];

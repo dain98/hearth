@@ -757,6 +757,51 @@ test("checked shares survive payment undo and never cover another share, even at
   assert.deepEqual((await items(1750)).map((i) => [i.description, i.amount]), [["Changed", 1000], ["Rent", 750]]);
 });
 
+test("two screens can pay different equal shares, but a manual payment still checks the total", async () => {
+  const { priya, theo, house } = await household();
+  for (const description of ["Water", "Trash"]) {
+    await priya("POST", "/expenses", { description, payerId: 1, amount: 5000, date: "2026-12-28", split: { equally: [2] } });
+  }
+  const { ledger: after } = await house();
+  const [trash, water] = (await theo("GET", "/payment-items?from=2&to=1&amount=10000")).data;
+  const payment = { from: 2, to: 1, amount: 5000, after };
+  assert.equal((await theo("POST", "/payments", { ...payment, items: [water] })).status, 200);
+  assert.equal((await priya("POST", "/payments", payment)).status, 409);
+  assert.equal((await priya("POST", "/payments", { ...payment, items: [trash] })).status, 200);
+  assert.deepEqual((await house()).transfers, []);
+  await priya("DELETE", "/expenses/3");
+  const deletion = (await priya("GET", "/history")).data.events[0]!;
+  await priya("DELETE", "/expenses/4");
+  const reopened = { ...payment, after: (await house()).ledger };
+  await theo("POST", "/payments", { ...reopened, items: [trash] });
+  assert.equal((await priya("POST", `/history/${deletion.id}/undo`)).status, 200);
+  assert.deepEqual((await house()).transfers, []);
+});
+
+test("undo can't restore Water while a later combined payment covers Water and Rent", async () => {
+  const { priya, theo, house } = await household();
+  for (const [description, amount] of [["Water", 5000], ["Rent", 10000]]) {
+    await priya("POST", "/expenses", { description, payerId: 1, amount, date: "2026-12-28", split: { equally: [2] } });
+  }
+  const items = (await priya("GET", "/payment-items?from=2&to=1&amount=15000")).data;
+  const payment = { from: 2, to: 1, amount: 5000, items: [items[1]], after: (await house()).ledger };
+  await priya("POST", "/payments", payment);
+  await priya("DELETE", "/expenses/3");
+  const deletion = (await priya("GET", "/history")).data.events[0]!;
+  const canUndo = async () => (await priya("GET", "/history")).data.events.find((e) => e.id === deletion.id)!.canUndo;
+  const replacement = { ...payment, amount: 15000, items, after: (await house()).ledger };
+  assert.equal((await theo("POST", "/payments", replacement)).status, 200);
+  assert.equal(await canUndo(), false);
+  assert.equal((await priya("POST", `/history/${deletion.id}/undo`)).status, 409);
+  assert.deepEqual((await house()).transfers, []);
+  await theo("DELETE", "/expenses/4");
+  assert.equal(await canUndo(), true);
+  const manual = { ...payment, after: (await house()).ledger, items: undefined };
+  assert.equal((await theo("POST", "/payments", manual)).status, 200);
+  assert.equal((await priya("POST", "/payments", { ...payment, after: manual.after })).status, 409);
+  assert.equal(await canUndo(), false);
+});
+
 test("settling an indirect debt doesn't suggest someone else's expenses", async () => {
   const { priya, theo, join, client } = await household();
   await join(client(), "Sam", "#7dbbf2");

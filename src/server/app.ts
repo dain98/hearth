@@ -12,7 +12,7 @@ import { turnInReturn, type Invite, type Session } from "../shared/types.ts";
 import { checkPassword, createInvite, createSession, hashPassword, hashToken, SESSION_DAYS } from "./auth.ts";
 import type { Db } from "./db.ts";
 import * as house from "./house.ts";
-import { capture, history, record, saveReceipt, undo } from "./history.ts";
+import { capture, history, paymentConflict, record, saveReceipt, undo } from "./history.ts";
 import { devicesOf, isPushService, publicKey, sendPush } from "./push.ts";
 import { sendNtfy, type Ntfy } from "./reminders.ts";
 import { listModels, readReceipt } from "./vision.ts";
@@ -591,9 +591,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     if (!active.has(p.to) && p.amount > balances.get(p.to)!) throw fail(409, "The person being paid has left, and isn't owed that much.");
     // Both people see the same debt and may both record it. Whether it still matches the suggested
     // payments doesn't matter: the money may already have been sent.
-    const twice = db.get("SELECT 1 FROM expenses e JOIN shares s ON s.expense_id = e.id WHERE is_payment AND e.entry > ? AND payer_id = ? AND s.member_id = ? AND e.amount = ?", p.after, p.from, p.to, p.amount);
-    if (twice) throw fail(409, "Someone just recorded that same payment. If this is another one, start again.");
     const { from, to, amount } = p;
+    if (paymentConflict(db, from, to, amount, p)) throw fail(409, "Someone just recorded that same payment. If this is another one, start again.");
     let note = p.note;
     if (p.items) {
       const transfer = suggestion(balances, from, to);
