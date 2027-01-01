@@ -6,7 +6,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { tooAlike, tooDark } from "../shared/colors.ts";
 import { daysBetween, firstMonthly } from "../shared/dates.ts";
-import { ALL, currencyDigits, shareOut, splitEqually, type Split } from "../shared/money.ts";
+import { ALL, currencyDigits, settle, shareOut, splitEqually, type Split } from "../shared/money.ts";
 import { modelAddress } from "../shared/vision.ts";
 import { turnInReturn, type Invite, type Session } from "../shared/types.ts";
 import { checkPassword, createInvite, createSession, hashPassword, hashToken, SESSION_DAYS } from "./auth.ts";
@@ -75,7 +75,10 @@ const expenseInput = z.object({
   description: text("The description"), note: moneyNote, amount, payerId: id, date, receipt: photo(5_500_000), split, members: ids.optional(), currency: currency.optional(),
 });
 /** `after` is the ledger number on the sender's screen when they started. */
-const paymentInput = z.object({ from: id, to: id, amount, after: id });
+const paymentInput = z.object({
+  from: id, to: id, amount, after: id, note: moneyNote, currency: currency.optional(),
+  items: z.array(z.object({ id, revision: id, amount })).min(1).optional(),
+});
 const billInput = z.object({ description: text("The description"), note: moneyNote, amount, payerId: id, day: z.int().min(1).max(31), members: ids.optional(), split: z.union([split, z.object({ percentages: shares })]) });
 const MAX_DAYS = 730;
 const noteInput = z.object({ title: text("The title", 80), body: z.string().max(5000, "The note is too long.") });
@@ -351,8 +354,8 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     db.run("UPDATE house SET vision_url = NULL, vision_model = NULL, vision_key = NULL");
     return state(c);
   });
-  const checkCurrency = (expected: string | undefined, current: string) => {
-    if (expected && expected !== current) throw fail(409, `The house currency changed to ${current}. Reopen the expense and check the amount.`);
+  const checkCurrency = (expected: string | undefined, current: string, entry: "expense" | "payment" = "expense") => {
+    if (expected && expected !== current) throw fail(409, `The house currency changed to ${current}. Reopen the ${entry} and check the amount.`);
   };
   app.post("/api/receipts/read", async (c) => {
     const { image, provider, sample, currency } = await read(c, scanInput);
@@ -569,7 +572,16 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     });
     return state(c);
   });
+  const suggestion = (balances: Map<number, number>, from: number, to: number) =>
+    settle(balances).find((t) => t.from === from && t.to === to);
+  app.get("/api/payment-items", (c) => {
+    const from = Number(c.req.query("from")), to = Number(c.req.query("to"));
+    const transfer = suggestion(house.balances(db), from, to);
+    if (!transfer || transfer.amount !== Number(c.req.query("amount"))) throw fail(409, "The balance changed. Reopen the payment.");
+    return c.json(house.paymentItems(db, from, to, transfer.amount));
+  });
   const pay = (c: Context<Env>, p: z.output<typeof paymentInput>) => {
+    if (p.currency) checkCurrency(p.currency, house.houseRow(db)!.currency, "payment");
     if (p.from === p.to) throw fail(400, "Pick two different housemates.");
     needKnown([p.from, p.to]);
     // Someone who has left can only settle what's still open, not end up owing or owed something new.
@@ -581,11 +593,32 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     // payments doesn't matter: the money may already have been sent.
     const twice = db.get("SELECT 1 FROM expenses e JOIN shares s ON s.expense_id = e.id WHERE is_payment AND e.entry > ? AND payer_id = ? AND s.member_id = ? AND e.amount = ?", p.after, p.from, p.to, p.amount);
     if (twice) throw fail(409, "Someone just recorded that same payment. If this is another one, start again.");
-    const { amount } = p;
+    const { from, to, amount } = p;
+    let note = p.note;
+    if (p.items) {
+      const transfer = suggestion(balances, from, to);
+      const open = new Map(transfer && house.paymentItems(db, from, to, transfer.amount).map((item) => [item.id, item]));
+      const names: string[] = [];
+      let sum = 0;
+      for (const item of p.items) {
+        const match = open.get(item.id);
+        if (!match || match.revision !== item.revision || match.amount !== item.amount) {
+          throw fail(409, "These expenses changed. Reopen the payment and check the items.");
+        }
+        open.delete(item.id);
+        sum += match.amount;
+        names.push(match.description);
+      }
+      if (sum !== amount) throw fail(400, "The selected items don't add up to the payment.");
+      if (!note) note = names.join(", ").slice(0, 500);
+    }
     const saved = house.saveExpense(db, {
-      description: "Payment", payerId: p.from, date: now(), isPayment: true, amount,
-      shares: [{ memberId: p.to, amount }],
+      description: "Payment", note, payerId: from, date: now(), isPayment: true, amount,
+      shares: [{ memberId: to, amount }],
     });
+    for (const item of p.items ?? []) {
+      db.run("INSERT INTO payment_items (payment_id, expense_id, amount) VALUES (?, ?, ?)", saved, item.id, item.amount);
+    }
     record(db, c.get("me"), clock(), null, capture(db, saved));
   };
   app.post("/api/payments", async (c) => {

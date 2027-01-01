@@ -65,7 +65,7 @@ test("a payment restored in history can't also be recorded from a screen that sa
   await fillHouse(context.request);
   await page.goto("/money");
   await page.getByRole("button", { name: "Settle up with Noah" }).click();
-  await page.getByRole("button", { name: "Mark as paid" }).click();
+  await page.getByRole("button", { name: "Mark $21.81 as paid" }).click();
   const payment = page.getByRole("button", { name: /You paid Noah back/ });
   await payment.click();
   const remove = page.getByRole("button", { name: "Delete payment" });

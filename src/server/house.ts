@@ -1,7 +1,7 @@
 import { addDays, dateInWeek, daysBetween, localNow, nextMonthly, weekOf } from "../shared/dates.ts";
 import { ALL, apportion, settle, shareOut, type Share, type Split } from "../shared/money.ts";
 import { lastSlotBefore, slots, startFrom, type Schedule, type Slot, type TurnBy } from "../shared/schedule.ts";
-import type { Bill, Chore, Expense, House, Member, Note, Supply, Turn } from "../shared/types.ts";
+import type { Bill, Chore, Expense, House, Member, Note, PaymentItem, Supply, Turn } from "../shared/types.ts";
 import type { Db } from "./db.ts";
 import { capture, record } from "./history.ts";
 
@@ -122,6 +122,35 @@ export function balances(db: Db) {
     db.all<{ id: number; amount: number }>(`
       SELECT m.id, COALESCE(b.amount, 0) AS amount FROM members m LEFT JOIN balances b ON b.member_id = m.id ORDER BY m.id`).map((r) => [r.id, r.amount]),
   );
+}
+
+/** Only itemize a transfer covered by direct debt. Netting can send money to a third housemate. */
+export function paymentItems(db: Db, from: number, to: number, total: number): PaymentItem[] {
+  const direct = (payer: number, member: number) => db.get<{ amount: number }>(`
+    SELECT COALESCE(SUM(s.amount), 0) AS amount FROM shares s JOIN expenses e ON e.id = s.expense_id
+    WHERE s.member_id = ? AND e.payer_id = ?`, member, payer)!.amount;
+  if (direct(to, from) - direct(from, to) < total) return [];
+
+  // Honor checked shares first. Unassigned payments and credits reduce the oldest entries first,
+  // so take the newest remaining shares up to the suggested amount, across all spending pages.
+  const rows = db.iterate<PaymentItem>(`
+    SELECT e.id, e.revision, e.description, e.date, s.amount AS share,
+      s.amount - COALESCE((
+        SELECT SUM(i.amount) FROM payment_items i JOIN expenses p ON p.id = i.payment_id
+        JOIN shares recipient ON recipient.expense_id = p.id
+        WHERE i.expense_id = e.id AND p.payer_id = s.member_id AND recipient.member_id = e.payer_id
+      ), 0) AS amount
+    FROM shares s JOIN expenses e ON e.id = s.expense_id
+    WHERE s.member_id = ? AND e.payer_id = ? AND NOT e.is_payment ORDER BY s.expense_id DESC`, from, to);
+  const items: PaymentItem[] = [];
+  for (const row of rows) {
+    if (row.amount <= 0) continue;
+    row.amount = Math.min(total, row.amount);
+    items.push(row);
+    total -= row.amount;
+    if (!total) return items;
+  }
+  return [];
 }
 
 export type ExpenseInput = { description: string; note?: string; amount: number; payerId: number; date: string; isPayment?: boolean; shares: Share[] };

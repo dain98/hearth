@@ -203,6 +203,14 @@ export const migrations = [
   revisions,
   historyMigration,
   "CREATE INDEX payments_by_payer ON expenses(payer_id, amount) WHERE is_payment",
+  // Keep links through deletion and undo. Expense ids are never reused; only live payments count.
+  `
+  CREATE TABLE payment_items (
+    payment_id INTEGER NOT NULL, expense_id INTEGER NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0),
+    PRIMARY KEY (expense_id, payment_id)
+  ) STRICT;
+  CREATE INDEX shares_by_member ON shares(member_id, expense_id);
+  `,
 ];
 
 // The lock belongs to the path rather than to the database being replaced.
@@ -260,6 +268,9 @@ export class Db {
   }
   all<T>(sql: string, ...args: SQLInputValue[]) {
     return this.#db.prepare(sql).all(...args) as T[];
+  }
+  iterate<T>(sql: string, ...args: SQLInputValue[]) {
+    return this.#db.prepare(sql).iterate(...args) as Iterable<T>;
   }
   /** Returns how many rows changed and the last inserted id. */
   run(sql: string, ...args: SQLInputValue[]) {
