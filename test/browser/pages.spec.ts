@@ -53,6 +53,7 @@ for (const [size, viewport] of [["computer", { width: 1280, height: 900 }], ["ph
       await page.goto(path);
       await page.getByRole("button", { name: button }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
+      if (button === "Settle up with Noah") await expect(page.getByRole("checkbox", { name: /Weekly shop/ })).toBeChecked();
       expect.soft(await problems(page), button).toEqual([]);
     }
     await openMoney("Add monthly bill", "Monthly bill");

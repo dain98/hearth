@@ -63,6 +63,43 @@ const eventQuery = `
 const contribution = (e: RecordedExpense | null, id: number) =>
   (e?.payerId === id ? e.amount : 0) - (e?.shares.find((s) => s.memberId === id)?.amount ?? 0);
 
+// Itemized payments are immutable and always have history. A creation or restore adds one live
+// payment, a deletion removes one. Two installments that once coexisted can be restored in either order.
+function paidTogether(db: Db, a: number, b: number) {
+  return !!db.get(`
+    SELECT 1 FROM (
+      SELECT SUM(CASE WHEN after_json IS NULL THEN -1 ELSE 1 END) OVER (ORDER BY id) AS live
+      FROM expense_history WHERE expense_id IN (?, ?)
+    ) WHERE live = 2`, a, b);
+}
+
+/** Compare only live payments entered (or restored) since the screen opened or the payment was deleted.
+ * Without both item lists, conservatively match the total. */
+export function paymentConflict(db: Db, from: number, to: number, amount: number,
+  source: { after: number; items?: { id: number }[] } | { deletion: number; payment: number }) {
+  const restoring = "deletion" in source;
+  const selected = restoring
+    ? "SELECT expense_id FROM payment_items WHERE payment_id = ?"
+    : "SELECT value AS expense_id FROM json_each(?)";
+  const newer = restoring
+    ? "EXISTS (SELECT 1 FROM expense_history h WHERE h.expense_id = e.id AND h.id > ? AND h.after_json IS NOT NULL)"
+    : "e.entry > ?";
+  const candidates = db.iterate<{ id: number; overlap: number }>(`
+    WITH selected AS (${selected})
+    SELECT e.id, EXISTS (SELECT 1 FROM payment_items i JOIN selected USING (expense_id) WHERE i.payment_id = e.id) AS overlap
+    FROM expenses e JOIN shares s ON s.expense_id = e.id
+    WHERE e.is_payment AND e.payer_id = ? AND s.member_id = ? AND ${newer}
+      AND (overlap OR (e.amount = ? AND (NOT EXISTS (SELECT 1 FROM selected)
+        OR NOT EXISTS (SELECT 1 FROM payment_items WHERE payment_id = e.id))))`,
+    restoring ? source.payment : JSON.stringify(source.items?.map((i) => i.id) ?? []),
+    from, to, restoring ? source.deletion : source.after, amount);
+  for (const payment of candidates) {
+    if (restoring && payment.overlap && paidTogether(db, source.payment, payment.id)) continue;
+    return true;
+  }
+  return false;
+}
+
 function readEvents(db: Db, rows: Row[]): HistoryEvent[] {
   const departed = db.all<{ id: number; amount: number }>(`
     SELECT m.id, COALESCE(b.amount, 0) AS amount FROM members m
@@ -72,13 +109,8 @@ function readEvents(db: Db, rows: Row[]): HistoryEvent[] {
     const saved: RecordedExpense | null = after && JSON.parse(after);
     const canUndo = !!old && !event.undoOf && !!latest && revision === (saved?.revision ?? null)
       && currencyDigits(event.currency) === currencyDigits(currentCurrency)
-      // Another person may have re-entered the payment while it was missing.
-      // Match only still-live payments recorded after this deletion, including other restores.
-      && !(old.isPayment && !saved && db.get(`
-        SELECT 1 FROM expenses e JOIN shares s ON s.expense_id = e.id
-        WHERE e.is_payment AND e.payer_id = ? AND e.amount = ? AND s.member_id = ?
-          AND EXISTS (SELECT 1 FROM expense_history h WHERE h.expense_id = e.id AND h.id > ? AND h.after_json IS NOT NULL)`,
-        old.payerId, old.amount, old.shares[0]!.memberId, event.id))
+      && !(old.isPayment && !saved && paymentConflict(db, old.payerId, old.shares[0]!.memberId, old.amount,
+        { deletion: event.id, payment: old.id }))
       && departed.every(({ id, amount }) => {
         // Someone who left can move towards zero but not past it, in either direction.
         const next = amount + contribution(old, id) - contribution(saved, id);

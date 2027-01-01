@@ -36,7 +36,7 @@ test("a new house: set up, add a chore, invite someone, share a cost, sign back 
   await dialog.getByRole("button", { name: "Add expense" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("You're owed $12.25");
   await page.getByRole("button", { name: /Allen pays you/ }).click();
-  await dialog.getByRole("button", { name: "Mark as paid" }).click();
+  await dialog.getByRole("button", { name: "Mark $12.25 as paid" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Everyone is settled up");
 
   await page.goto("/house");
@@ -210,6 +210,78 @@ test("without a connection, the last version of the house still opens, until sig
   expect(await page.evaluate(() => localStorage.getItem("house"))).toBeNull();
 });
 
+test("settle up records just rent, leaving water and trash unpaid", async ({ page, context }) => {
+  const { request } = context;
+  await fillHouse(request);
+  const { today, expenses } = await (await request.get("/api/house")).json();
+  const water = expenses[0];
+  const split = { equally: [1, 2, 3] };
+  expect((await request.put(`/api/expenses/${water.id}`, {
+    headers: { "If-Match": `"${water.revision}"` },
+    data: { description: "Water", amount: 10600, payerId: 3, date: today, split },
+  })).ok()).toBe(true);
+  const rent = { exactly: [{ memberId: 1, amount: 165000 }, { memberId: 2, amount: 190000 }, { memberId: 3, amount: 165000 }] };
+  for (const expense of [{ description: "Rent", amount: 520000, split: rent }, { description: "Trash", amount: 8961, split }]) {
+    expect((await request.post("/api/expenses", {
+      headers: { "Idempotency-Key": crypto.randomUUID() }, data: { ...expense, payerId: 3, date: today },
+    })).ok()).toBe(true);
+  }
+  await page.goto("/money");
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText("You owe $1,715.20");
+  await page.getByRole("button", { name: "Settle up with Noah" }).click();
+  const dialog = page.getByRole("dialog");
+  const rentShare = dialog.getByRole("checkbox", { name: /Rent.*\$1,650.00/ });
+  const waterShare = dialog.getByRole("checkbox", { name: /Water.*\$35.33/ });
+  const trashShare = dialog.getByRole("checkbox", { name: /Trash.*\$29.87/ });
+  for (const share of [rentShare, waterShare, trashShare]) await expect(share).toBeChecked();
+  await expect(dialog.getByRole("button", { name: "Mark $1,715.20 as paid" })).toBeEnabled();
+  await waterShare.uncheck();
+  await trashShare.uncheck();
+  await expect(dialog.getByRole("status")).toContainText("$65.20");
+  const paypal = dialog.getByRole("link", { name: "Pay Noah with PayPal" });
+  await dialog.getByRole("button", { name: "Select all" }).click();
+  await dialog.getByRole("button", { name: "Clear all" }).click();
+  await expect(paypal).toBeHidden();
+  await expect(dialog.getByRole("button", { name: "Mark as paid" })).toBeDisabled();
+  await rentShare.check();
+  await dialog.getByRole("button", { name: "Enter amount instead" }).click();
+  const amount = dialog.getByLabel("Amount (USD)");
+  await expect(amount).toHaveValue("1650.00");
+  for (const invalid of ["", "0", "1.001", "1715.21"]) {
+    await amount.fill(invalid);
+    await expect(paypal).toBeHidden();
+    await expect(dialog.getByRole("button", { name: "Mark as paid" })).toBeDisabled();
+  }
+  await amount.fill("12.75");
+  await expect(paypal).toHaveAttribute("href", "https://paypal.me/NoahP/12.75USD");
+  await dialog.getByRole("button", { name: "Choose expenses instead" }).click();
+  await expect(dialog.getByRole("status")).toContainText("$65.20");
+  await expect(paypal).toHaveAttribute("href", "https://paypal.me/NoahP/1650.00USD");
+  await expect(dialog.getByRole("link", { name: "Pay Noah with Venmo" })).toHaveAttribute("href", /amount=1650\.00&/);
+  await dialog.getByRole("button", { name: "Pay Noah with Zelle" }).click();
+  await expect(dialog.getByLabel("Zelle amount")).toHaveValue("1650.00");
+  await dialog.getByRole("button", { name: "Add a note" }).click();
+  await dialog.getByLabel("Note").fill("January rent");
+  await dialog.getByRole("button", { name: "Mark $1,650.00 as paid" }).click();
+  await expect(heading).toHaveText("You owe $65.20");
+  await page.reload();
+  await expect(heading).toHaveText("You owe $65.20");
+  await expect(page.getByRole("button", { name: /Allen pays Noah/ })).toContainText("$1,965.20");
+  await page.getByRole("button", { name: /You paid Noah back.*January rent/ }).click();
+  await expect(dialog).toContainText("January rent");
+  await expect(dialog).toContainText("$1,650.00");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Settle up with Noah" }).click();
+  await expect(waterShare).toBeChecked();
+  await expect(trashShare).toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: /Rent/ })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Enter amount instead" }).click();
+  await amount.fill("10");
+  await dialog.getByRole("button", { name: "Mark $10.00 as paid" }).click();
+  await expect(heading).toHaveText("You owe $55.20");
+});
+
 test("part of a debt can be paid", async ({ page, context }) => {
   await fillHouse(context.request);
   await page.goto("/money");
@@ -251,10 +323,11 @@ test("settling up records the amount that was shown, even if more is owed by the
   await refreshed;
   const heading = page.getByRole("heading", { level: 1, includeHidden: true });
   await expect(heading).toHaveText("You owe $31.81");
-  await expect(page.getByRole("dialog").getByRole("heading")).toHaveText("You pay Noah $21.81");
+  await expect(page.getByRole("dialog").getByRole("heading")).toHaveText("You pay Noah");
+  await expect(page.getByRole("checkbox", { name: /Weekly shop.*\$21.81/ })).toBeChecked();
   await expect(page.getByRole("dialog").getByRole("status")).toContainText("This has changed since you opened it.");
   await expect(payPal).toBeHidden();
-  await page.getByRole("button", { name: "Mark as paid" }).click();
+  await page.getByRole("button", { name: "Mark $21.81 as paid" }).click();
   await expect(heading).toHaveText("You owe $10.00");
 });
 

@@ -66,6 +66,8 @@ function* exportHouse(db: DatabaseSync) {
     members: "SELECT id, name, active FROM members ORDER BY id",
     expenses: "SELECT id, description, note, amount, payer_id, date, is_payment FROM expenses ORDER BY id",
     shares: "SELECT expense_id, member_id, amount FROM shares ORDER BY expense_id, member_id",
+    payment_items: `SELECT payment_id, expense_id, i.amount FROM payment_items i
+      JOIN expenses p ON p.id = i.payment_id ORDER BY payment_id, expense_id`,
     balances: "SELECT member_id, amount FROM balances ORDER BY member_id",
     bills: "SELECT id, description, note, amount, payer_id, day, next_on FROM bills ORDER BY id",
     bill_members: "SELECT bill_id, member_id, amount, percent FROM bill_members ORDER BY bill_id, member_id",

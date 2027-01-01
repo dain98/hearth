@@ -29,6 +29,7 @@ export type Expense = {
   id: number; description: string; note: string; amount: number; payerId: number; date: string;
   isPayment: boolean; hasReceipt: boolean; shares: Share[];
 };
+export type PaymentItem = Pick<Expense, "id" | "revision" | "description" | "date" | "amount"> & { share: number };
 export type Bill = {
   revision: number;
   id: number; description: string; note: string; amount: number; payerId: number; day: number; nextOn: string; split: Split;

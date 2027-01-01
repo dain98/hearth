@@ -160,6 +160,7 @@ test("JSON includes the full ledger, payment, history and bill splits without ho
         saveExpense(db, { description: `Shop ${i}`, amount: 100, payerId: 1, date: "2026-01-01", shares: [{ memberId: 2, amount: 100 }] });
       }
       const id = saveExpense(db, { description: "Paid", isPayment: true, amount: 5000, payerId: 2, date: "2026-01-02", shares: [{ memberId: 1, amount: 5000 }] });
+      db.run("INSERT INTO payment_items SELECT ?, id, amount FROM expenses WHERE NOT is_payment", id);
       record(db, 2, new Date("2026-01-02T12:00:00Z"), null, capture(db, id));
     });
     run("export", file);
@@ -173,6 +174,7 @@ test("JSON includes the full ledger, payment, history and bill splits without ho
   assert.equal(data.members[1].name, "Theo");
   assert.equal(data.expenses[0].description, "Shop 0");
   assert.equal(data.expenses[50].is_payment, 1);
+  assert.deepEqual(data.payment_items[0], { payment_id: data.expenses[50].id, expense_id: data.expenses[0].id, amount: 100 });
   assert.deepEqual(data.shares[50], { expense_id: data.expenses[50].id, member_id: 1, amount: 5000 });
   assert.equal(data.expense_history[0].after.payerName, "Theo");
   assert.equal(data.bills[0].description, "Gas");
