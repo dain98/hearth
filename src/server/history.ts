@@ -63,12 +63,13 @@ const eventQuery = `
 const contribution = (e: RecordedExpense | null, id: number) =>
   (e?.payerId === id ? e.amount : 0) - (e?.shares.find((s) => s.memberId === id)?.amount ?? 0);
 
-// Itemized payments are immutable and always have history. A creation or restore adds one live
-// payment, a deletion removes one. Two installments that once coexisted can be restored in either order.
+// A creation or restore adds one live payment and a deletion removes one; edits leave the count
+// alone. Two installments that once coexisted can be restored in either order.
 function paidTogether(db: Db, a: number, b: number) {
   return !!db.get(`
     SELECT 1 FROM (
-      SELECT SUM(CASE WHEN after_json IS NULL THEN -1 ELSE 1 END) OVER (ORDER BY id) AS live
+      SELECT SUM(CASE WHEN before_json IS NULL THEN 1 WHEN after_json IS NULL THEN -1 ELSE 0 END)
+        OVER (ORDER BY id) AS live
       FROM expense_history WHERE expense_id IN (?, ?)
     ) WHERE live = 2`, a, b);
 }
@@ -82,7 +83,7 @@ export function paymentConflict(db: Db, from: number, to: number, amount: number
     ? "SELECT expense_id FROM payment_items WHERE payment_id = ?"
     : "SELECT value AS expense_id FROM json_each(?)";
   const newer = restoring
-    ? "EXISTS (SELECT 1 FROM expense_history h WHERE h.expense_id = e.id AND h.id > ? AND h.after_json IS NOT NULL)"
+    ? "EXISTS (SELECT 1 FROM expense_history h WHERE h.expense_id = e.id AND h.id > ? AND h.after_json IS NOT NULL AND h.before_json IS NULL)"
     : "e.entry > ?";
   const candidates = db.iterate<{ id: number; overlap: number }>(`
     WITH selected AS (${selected})
