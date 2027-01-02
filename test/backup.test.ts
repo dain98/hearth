@@ -55,6 +55,8 @@ test("online backup includes committed WAL changes; offline restore keeps the ne
     db.run("INSERT INTO sessions VALUES ('token', 1, 9999999999999)");
     db.run("INSERT INTO push_subscriptions VALUES ('token', 'https://push.example', 'key', 'auth')");
     db.run("INSERT INTO invites VALUES ('link', NULL, 9999999999999)");
+    db.run("INSERT INTO alerts VALUES (1, 1, 12345, 'notes', 'A housemate added a note.')");
+    db.run("INSERT INTO deliveries (alert_id) VALUES (1)");
     assert.ok(statSync(`${path}-wal`).size > 32);
     run("backup", copy);
     assert.equal(name(copy), "At backup");
@@ -77,6 +79,8 @@ test("online backup includes committed WAL changes; offline restore keeps the ne
     assert.equal(restored.get("SELECT 1 FROM sessions"), undefined);
     assert.equal(restored.get("SELECT 1 FROM invites"), undefined);
     assert.equal(restored.get("SELECT 1 FROM push_subscriptions"), undefined);
+    assert.equal(restored.get("SELECT 1 FROM alerts"), undefined);
+    assert.equal(restored.get("SELECT 1 FROM deliveries"), undefined);
     assert.equal(restored.get("SELECT 1 FROM members WHERE ntfy_topic IS NOT NULL"), undefined);
   } finally {
     restored.close();

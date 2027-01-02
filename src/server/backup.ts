@@ -168,6 +168,7 @@ export async function manageData(path: string, command: "backup" | "restore" | "
           restored.tx(() => {
             restored.run("DELETE FROM sessions");
             restored.run("DELETE FROM invites");
+            restored.run("DELETE FROM alerts");
             restored.run("UPDATE members SET ntfy_topic = NULL, reminded_on = NULL WHERE ntfy_topic IS NOT NULL OR reminded_on IS NOT NULL");
           });
         } finally {

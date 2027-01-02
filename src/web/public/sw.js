@@ -45,7 +45,7 @@ self.addEventListener("fetch", (e) => {
 });
 
 self.addEventListener("push", (e) => {
-  e.waitUntil(self.registration.showNotification("Hearth", { body: e.data?.text() ?? "Open Hearth to see what's due.", icon: "/icon-192.png", tag: "reminder", renotify: true }));
+  e.waitUntil(self.registration.showNotification("Hearth", { body: e.data?.text() ?? "Open Hearth to see what's new.", icon: "/icon-192.png" }));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();

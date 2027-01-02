@@ -212,6 +212,28 @@ export const migrations = [
   CREATE INDEX items_by_payment ON payment_items(payment_id, expense_id);
   CREATE INDEX shares_by_member ON shares(member_id, expense_id);
   `,
+  `
+  ALTER TABLE members ADD COLUMN notifications TEXT NOT NULL DEFAULT '{}';
+  CREATE TRIGGER notification_settings AFTER UPDATE OF notifications ON members BEGIN
+    UPDATE house SET version = version + 1;
+  END;
+  CREATE TABLE alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id INTEGER NOT NULL REFERENCES members,
+    created_at INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX alerts_by_member ON alerts(member_id, id);
+  CREATE INDEX alerts_by_time ON alerts(created_at);
+  CREATE TABLE deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, alert_id INTEGER NOT NULL REFERENCES alerts ON DELETE CASCADE,
+    endpoint TEXT REFERENCES push_subscriptions(endpoint) ON DELETE CASCADE,
+    retry_at INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+  CREATE INDEX deliveries_by_alert ON deliveries(alert_id);
+  CREATE INDEX deliveries_by_endpoint ON deliveries(endpoint);
+  CREATE TRIGGER changed_topic AFTER UPDATE OF ntfy_topic ON members WHEN OLD.ntfy_topic IS NOT NEW.ntfy_topic BEGIN
+    DELETE FROM deliveries WHERE endpoint IS NULL AND alert_id IN (SELECT id FROM alerts WHERE member_id = NEW.id);
+  END;
+  `,
 ];
 
 // The lock belongs to the path rather than to the database being replaced.

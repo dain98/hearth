@@ -51,6 +51,10 @@ Reminders are off until a housemate turns them on, in one of two ways:
 - **On the device itself:** open House and switch on "Remind me on this device". Hearth has to be at an `https://` address, and on an iPhone it has to be opened from the home screen (iOS 16.4 or newer). The server sends them through the browser maker's push service, such as Apple's, encrypted so that only the device can read them.
 - **Through ntfy:** enter a topic under House, in "You and how you get paid". Anyone who knows a topic on a public ntfy server can read it, so pick one that can't be guessed.
 
+Under **House → Notifications**, choose what you want to hear about on all your devices. By default you get one daily reminder for your unfinished chores due today or yesterday and supplies running low. The host sets the hour in house time. If nothing is due, there's no reminder.
+
+Activity alerts are off by default. Choose new expenses, posted bills, payments or spending changes involving you, handovers and swaps involving your turns, chore completions, supply updates or house notes. Your own actions stay quiet. The server checks every minute and groups changes together. A failed destination retries separately for up to a day. The Android app checks in the background, so alerts can arrive later. Enabling more than one delivery method can give you multiple copies.
+
 ## How it behaves
 
 - Weeks start on Monday. An unfinished turn stays with its person until the day the next one is due.

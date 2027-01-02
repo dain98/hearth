@@ -1,4 +1,5 @@
 import type { Share, Split, Transfer } from "./money.ts";
+import type { Alert, NotificationPreferences } from "./notifications.ts";
 import type { PayDetails } from "./pay.ts";
 import type { Schedule, TurnBy } from "./schedule.ts";
 
@@ -42,7 +43,7 @@ export type House = {
   /** Changes on every visible write, including edits that don't add ledger entries. */
   version: number;
   moreExpenses: boolean;
-  me: { id: number; ntfyTopic: string | null };
+  me: { id: number; ntfyTopic: string | null; notifications?: NotificationPreferences; alerts?: Alert[] };
   name: string; currency: string; timezone: string; reminderHour: number;
   today: string; week: number; ntfyServer: string;
   /** Goes up with every expense or payment added, and never back down. */

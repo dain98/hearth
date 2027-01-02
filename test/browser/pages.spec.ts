@@ -49,7 +49,7 @@ for (const [size, viewport] of [["computer", { width: 1280, height: 900 }], ["ph
       await openMoney(name, inMenu);
       expect.soft(await problems(page), name).toEqual([]);
     }
-    for (const [path, button] of [["/", "Add chore"], ["/money", "Settle up with Noah"], ["/supplies", "Add item"], ["/supplies", "Edit Toilet roll"], ["/notes", "Add note"], ["/notes", "Edit Wi-Fi"], ["/house", "Allen"], ["/house", "Invite housemate"], ["/house", "You and how you get paid"], ["/house", "House settings"], ["/house", "Receipt scanning"]] as const) {
+    for (const [path, button] of [["/", "Add chore"], ["/money", "Settle up with Noah"], ["/supplies", "Add item"], ["/supplies", "Edit Toilet roll"], ["/notes", "Add note"], ["/notes", "Edit Wi-Fi"], ["/house", "Allen"], ["/house", "Invite housemate"], ["/house", "You and how you get paid"], ["/house", "Notifications"], ["/house", "House settings"], ["/house", "Receipt scanning"]] as const) {
       await page.goto(path);
       await page.getByRole("button", { name: button }).click();
       await expect(page.getByRole("dialog")).toBeVisible();

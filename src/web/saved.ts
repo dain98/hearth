@@ -68,7 +68,7 @@ export function save(house: House, generation: number) {
   const last = saved();
   if (last && last.me.id !== house.me.id) return forget();
   if (last && (last.version > house.version || (last.version === house.version && last.today >= house.today))) return;
-  const me = { id: house.me.id, ntfyTopic: null };
+  const me = { id: house.me.id, ntfyTopic: null, notifications: house.me.notifications };
   const members = house.members.map((m) => ({ ...m, paypal: null, venmo: null, zelle: null }));
   const raw = JSON.stringify({ version: VERSION, generation, house: { ...house, me, members, ntfyServer: "" } });
   if (signOuts() !== generation) return;
