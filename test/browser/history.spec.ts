@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { House } from "../../src/shared/types.ts";
 import { fillHouse, test } from "./hearth.ts";
 
@@ -96,6 +96,125 @@ test("notes can be added, edited and deleted from the spending history", async (
   await expect(change).toContainText("Split for the shop");
   const house: House = await (await context.request.get("/api/house")).json();
   expect(house.expenses.find((e) => e.description === "Weekly shop")!.note).toBe("");
+});
+
+async function openShopNote(page: Page) {
+  await fillHouse(page.request);
+  await page.goto("/money");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: /Dain added Weekly shop/ }).click();
+  await page.getByRole("button", { name: "Add note" }).click();
+  await page.getByLabel("Note").fill("My draft");
+}
+
+// Hold a real response inside the page, including when a service worker controls it.
+async function holdReply(page: Page, suffix: string) {
+  await page.evaluate((suffix) => {
+    const original = window.fetch;
+    window.fetch = async (...args) => {
+      if (!String(args[0]).endsWith(suffix)) return original(...args);
+      window.fetch = original;
+      const response = await original(...args);
+      const release = Promise.withResolvers<void>();
+      addEventListener("release", () => release.resolve(), { once: true });
+      Object.assign(window, { held: true });
+      await release.promise;
+      return response;
+    };
+  }, suffix);
+}
+
+async function releaseReply(page: Page) {
+  await page.evaluate(() => {
+    Reflect.deleteProperty(window, "held");
+    dispatchEvent(new Event("release"));
+  });
+}
+
+test("retry after a failed note refresh shows the saved change, not an older page", async ({ page, context }) => {
+  await openShopNote(page);
+  await holdReply(page, "/note");
+  await page.getByRole("button", { name: "Save note" }).click();
+  await page.waitForFunction(() => "held" in window);
+  await context.setOffline(true);
+  await releaseReply(page);
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByRole("button", { name: /Dain added Weekly shop/ })).toHaveCount(0);
+  await retry.click();
+  await page.getByRole("button", { name: /Dain edited Weekly shop/ }).click();
+  await expect(page.getByRole("dialog", { name: "Dain edited Weekly shop" })).toContainText("My draft");
+});
+
+test("a delayed save refreshes history without closing a newly opened draft", async ({ page }) => {
+  await fillHouse(page.request);
+  const house: House = await (await page.request.get("/api/house")).json();
+  await expect(await page.request.post("/api/expenses", {
+    headers: { "Idempotency-Key": "lunch" },
+    data: { description: "Lunch", amount: 1200, date: house.today, payerId: 2, split: { equally: [1, 2] } },
+  })).toBeOK();
+  await page.goto("/money");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: /Dain added Lunch/ }).click();
+  const lunch = page.getByRole("dialog", { name: "Dain added Lunch" });
+  await lunch.getByRole("button", { name: "Add note" }).click();
+  await lunch.getByLabel("Note").fill("Receipt in bag");
+  await holdReply(page, "/note");
+  await lunch.getByRole("button", { name: "Save note" }).click();
+  await page.waitForFunction(() => "held" in window);
+  await lunch.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: /Dain added Weekly shop/ }).click();
+  await page.getByRole("button", { name: "Add note" }).click();
+  await page.getByLabel("Note").fill("Do not lose this");
+  await releaseReply(page);
+  await expect(page.getByText(/Dain edited Lunch/)).toBeAttached();
+  await expect(page.getByLabel("Note")).toHaveValue("Do not lose this");
+  await page.getByRole("button", { name: "Save note" }).click();
+  await expect(page.getByRole("button", { name: /Dain edited Weekly shop/ })).toBeVisible();
+});
+
+test("saving and undoing a note cannot run at the same time in either order", async ({ page }) => {
+  await openShopNote(page);
+  await page.getByRole("button", { name: "Save note" }).click();
+  const edited = page.getByRole("button", { name: /Dain edited Weekly shop/ }).first();
+  for (const undoFirst of [false, true]) {
+    await edited.click();
+    await page.getByRole("button", { name: "Edit note" }).click();
+    await page.getByLabel("Note").fill(undoFirst ? "Unsubmitted" : "Updated");
+    const save = page.getByRole("button", { name: "Save note" });
+    const undo = page.getByRole("button", { name: "Undo edit" });
+    await holdReply(page, undoFirst ? "/undo" : "/note");
+    await (undoFirst ? undo : save).click();
+    await page.waitForFunction(() => "held" in window);
+    await expect(save).toBeDisabled();
+    await expect(undo).toBeDisabled();
+    await releaseReply(page);
+    await expect(save).toBeHidden();
+  }
+  await expect(page.getByRole("button", { name: /Weekly shop.*My draft/ })).toBeVisible();
+});
+
+test("a conflicting note preserves the draft and reopening history details uses the current revision", async ({ page }) => {
+  await openShopNote(page);
+  const house: House = await (await page.request.get("/api/house")).json();
+  const shop = house.expenses[0]!;
+  await expect(await page.request.put(`/api/expenses/${shop.id}/note`, {
+    headers: { "If-Match": `"${shop.revision}"` }, data: { note: "Saved elsewhere" },
+  })).toBeOK();
+  await page.getByRole("button", { name: "Save note" }).click();
+  await expect(page.getByRole("alert")).toContainText("changed while you had it open");
+  await expect(page.getByLabel("Note")).toHaveValue("My draft");
+  await page.getByRole("dialog", { name: "Dain added Weekly shop" }).getByRole("button", { name: "Close" }).click();
+  const edited = page.getByRole("button", { name: /Dain edited Weekly shop/ });
+  await edited.click();
+  await page.getByRole("button", { name: "Edit note" }).click();
+  await expect(page.getByLabel("Note")).toHaveValue("Saved elsewhere");
+  await page.getByLabel("Note").fill("Reconciled");
+  await page.getByRole("button", { name: "Save note" }).click();
+  await expect(edited).toHaveCount(2);
+  await edited.first().click();
+  await expect(page.getByRole("dialog", { name: "Dain edited Weekly shop" })).toContainText("Reconciled");
 });
 
 test("a payment restored in history can't also be recorded from a screen that saw the deletion", async ({ page, context }) => {
