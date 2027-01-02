@@ -55,8 +55,8 @@ export async function sendPush(db: Db, to: Subscription, message: string, now: D
     method: "POST",
     headers: {
       authorization: `vapid t=${token}, k=${b64(ours)}`, "content-encoding": "aes128gcm", "content-type": "application/octet-stream",
-      // If the device is off, it's worth showing until the next day's reminder.
-      ttl: "43200", topic: "reminder",
+      // A shared Topic would replace earlier, unrelated alerts while the phone is offline.
+      ttl: "43200",
     },
     body: encrypt(message, to),
     signal: AbortSignal.timeout(10_000),

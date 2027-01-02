@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { notificationDefaults, type NotificationPreferences } from "../shared/notifications.ts";
 import type { Member } from "../shared/types.ts";
 import { ApiError, useHouse, useTask, type MemberRequest } from "./api.ts";
 import { active, memberOf } from "./format.ts";
@@ -44,7 +45,7 @@ export function HousePage() {
         <section>
           <h2>Settings</h2>
           <ul className="rows">
-            {(Object.keys(SETTINGS) as (keyof typeof SETTINGS)[]).filter((s) => s === "you" || me.isHost).map((s) => (
+            {(Object.keys(SETTINGS) as (keyof typeof SETTINGS)[]).filter((s) => s === "you" || s === "notifications" || me.isHost).map((s) => (
               <li key={s}><button className="row" onClick={() => setSetting(s)}><span>{SETTINGS[s].title}</span><Icon name="next" /></button></li>
             ))}
           </ul>
@@ -96,7 +97,7 @@ function DeviceReminders() {
   return (
     <div className="device">
       <label className="switch"><span>Remind me on this device</span><input type="checkbox" role="switch" checked={!!on} aria-checked={!!on} disabled={on === null || busy} onChange={(e) => change(e.target.checked)} /></label>
-      {on && <small>Your chores and low supplies, once a day at {String(house.reminderHour).padStart(2, "0")}:00 house time.{house.me.ntfyTopic && " You also get these through ntfy, so you may want only one of them."}</small>}
+      {on && <small>Choose what to receive under Notifications.{house.me.ntfyTopic && " You also get these through ntfy, so you may want only one of them."}</small>}
       <ErrorNote>{error}</ErrorNote>
     </div>
   );
@@ -104,9 +105,77 @@ function DeviceReminders() {
 
 const SETTINGS = {
   you: { title: "You and how you get paid", form: <YourSettings /> },
+  notifications: { title: "Notifications", form: <NotificationSettings /> },
   house: { title: "House settings", form: <HouseSettings /> },
   scanning: { title: "Receipt scanning", form: <VisionSettings /> },
 };
+
+function NotificationSettings() {
+  const { house, act, fromCache } = useHouse();
+  const current = house.me.notifications ?? notificationDefaults;
+  const [edits, setEdits] = useState<Partial<NotificationPreferences>>({});
+  const [saved, setSaved] = useState(false);
+  const { busy, error, onSubmit, clearError } = useTask();
+  const unavailable = fromCache || !house.me.notifications;
+  const canSave = !unavailable && !busy && Object.keys(edits).length > 0;
+
+  function choice(key: keyof NotificationPreferences, label: string) {
+    return (
+      <label>
+        <input type="checkbox" checked={edits[key] ?? current[key]} onChange={(e) => {
+          const next = { ...edits, [key]: e.target.checked };
+          if (next[key] === current[key]) delete next[key];
+          setEdits(next);
+          setSaved(false);
+          clearError();
+        }} />
+        {label}
+      </label>
+    );
+  }
+
+  return (
+    <form className="notifications" onSubmit={onSubmit(async () => {
+      if (!canSave) return;
+      await act("PUT", "/me/notifications", edits);
+      setEdits({});
+      setSaved(true);
+    })}>
+      <small>
+        These choices apply to you across all your devices. To receive alerts, turn on “Remind me on this device” or set up ntfy under “You and how you get paid”.
+      </small>
+      {unavailable && <p role="status">
+        {fromCache ? "Connect to Hearth to change your notifications." : "Update your Hearth server to change notifications."}
+        {!house.me.notifications && " Showing the defaults."}
+      </p>}
+      <fieldset className="checks" disabled={unavailable || busy}>
+        <legend>Daily reminder</legend>
+        <small>Once a day at {String(house.reminderHour).padStart(2, "0")}:00 ({house.timezone})</small>
+        {choice("dueToday", "My chores due today")}
+        {choice("overdue", "My overdue chores")}
+        {choice("lowSupplies", "Supplies running low")}
+      </fieldset>
+      <fieldset className="checks" disabled={unavailable || busy}>
+        <legend>Activity alerts</legend>
+        <small>Sent as things happen, never for your own actions.</small>
+        {choice("handovers", "My turns are reassigned or swapped")}
+        {choice("completions", "A housemate completes or reopens a turn")}
+        {choice("supplies", "A housemate marks supplies out or restocks them")}
+        {choice("notes", "Household notes are added, edited or deleted")}
+      </fieldset>
+      <fieldset className="checks" disabled={unavailable || busy}>
+        <legend>Money alerts</legend>
+        <small>Only for activity involving you. Your own actions stay quiet.</small>
+        {choice("expenses", "New expenses")}
+        {choice("bills", "Monthly bills posted")}
+        {choice("payments", "Payments recorded")}
+        {choice("changes", "Edits, deletions or undos for expenses and payments, including note changes")}
+      </fieldset>
+      <ErrorNote>{error}</ErrorNote>
+      <button disabled={!canSave}>{saved ? "Saved" : "Save notifications"}</button>
+    </form>
+  );
+}
 
 function HouseSettings() {
   const { house, act } = useHouse();

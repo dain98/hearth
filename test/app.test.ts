@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createECDH, verify, createPublicKey, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtempSync } from "node:fs";
@@ -114,6 +115,124 @@ test("reminders go once to each signed-in device, and stop when it signs out", a
   assert.deepEqual(await evening("2026-12-29T18:00"), ["phone"], "a browser that's gone is forgotten");
   await phone("POST", "/logout", {});
   assert.deepEqual(await evening("2026-12-30T18:00"), []);
+});
+
+test("personal reminder choices are independent, private, and don't reset with profile edits", async () => {
+  const { db, priya, theo, house } = await household();
+  await priya("POST", "/chores", chore());
+  await priya("POST", "/supplies", { name: "Milk", lastsDays: 3 });
+  const today = () => reminderFor(db, 1, "2026-12-30");
+  const tomorrow = () => reminderFor(db, 1, "2026-12-31");
+  assert.equal(today(), "Due today: Bins");
+  assert.equal(tomorrow(), "Still to do: Bins\nRunning low: Milk");
+  const before = await house();
+  for (const invalid of [{ unknown: true }, { dueToday: "false" }, { notes: 1 }]) {
+    assert.equal((await priya("PUT", "/me/notifications", invalid)).status, 400);
+  }
+  await priya("PUT", "/me/notifications", { dueToday: false, notes: true });
+  await priya("PUT", "/me/notifications", { overdue: false });
+  await priya("PUT", "/me", { name: "Pri" });
+  assert.equal(today(), "");
+  assert.equal(tomorrow(), "Running low: Milk");
+  await priya("PUT", "/me/notifications", { lowSupplies: false });
+  assert.equal(tomorrow(), "");
+  assert.equal((await house()).me.notifications!.notes, true);
+  assert.equal((await house(theo)).me.notifications!.notes, false);
+  assert.ok((await house(theo)).members.every((m) => !("notifications" in m)));
+  assert.equal((await priya("GET", "/house", undefined, { "if-none-match": `"1:${before.version}:${before.today}"` })).status, 200);
+});
+
+test("spending alerts follow participants through split changes, payments, deletions, undo and automatic bills", async () => {
+  const { priya, theo, join, client, house, on } = await household();
+  const sam = client();
+  await join(sam, "Sam", "#7dbbf2");
+  const opts = { payments: true, changes: true, bills: true, expenses: true };
+  for (const as of [priya, sam, theo]) await as("PUT", "/me/notifications", opts);
+  const kinds = async (as: typeof priya) => (await house(as)).me.alerts!.map((a) => a.kind);
+  const expense = { description: "Private shopping", amount: 2000, payerId: 1, date: "2026-12-28", split: { equally: [1, 2] } };
+  const key = { "idempotency-key": randomUUID() };
+  await priya("POST", "/expenses", expense, key);
+  await priya("POST", "/expenses", expense, key);
+  assert.deepEqual(await kinds(theo), ["expenses"]);
+  assert.deepEqual(await kinds(priya), []);
+  assert.deepEqual(await kinds(sam), []);
+  await priya("PUT", "/expenses/1", { ...expense, split: { equally: [1, 3] } });
+  assert.deepEqual(await kinds(theo), ["expenses", "changes"]);
+  await priya("PUT", "/expenses/1/note", { note: "Secret" });
+  await priya("DELETE", "/expenses/1");
+  const deletion = (await priya("GET", "/history")).data.events[0]!;
+  await priya("POST", `/history/${deletion.id}/undo`);
+  assert.deepEqual(await kinds(sam), ["changes", "changes", "changes", "changes"]);
+  await sam("POST", "/payments", { from: 3, to: 1, amount: 1000, after: (await house(sam)).ledger });
+  assert.deepEqual(await kinds(priya), ["payments"]);
+  assert.deepEqual(await kinds(theo), ["expenses", "changes"]);
+  await priya("POST", "/bills", { description: "Rent", amount: 2000, payerId: 1, day: 1, split: { equally: [1, 2] } });
+  on("2027-01-01");
+  assert.deepEqual(await kinds(theo), ["bills"]);
+  assert.deepEqual(await kinds(priya), ["bills"]);
+  assert.deepEqual(await kinds(sam), []);
+});
+
+test("activity alerts ignore own actions, failed writes and unchanged chores or supplies", async () => {
+  const { priya, theo, house } = await household();
+  const note = { title: "Secret", body: "Private" };
+  await priya("POST", "/notes", note);
+  await theo("PUT", "/me/notifications", { handovers: true, completions: true, supplies: true, notes: true });
+  await theo("POST", "/notes", note);
+  assert.deepEqual((await house(theo)).me.alerts, []);
+  await priya("POST", "/chores", chore());
+  const turn = "/chores/1/turns/2026-12-30";
+  await priya("PUT", turn, { memberId: 2, swap: true });
+  for (const done of [true, true, false]) await priya("PUT", turn, { done });
+  await priya("POST", "/supplies", { name: "Milk", lastsDays: 7 });
+  await priya("POST", "/supplies/1/out");
+  await priya("POST", "/supplies/1/out");
+  await priya("POST", "/supplies/1/bought", { amount: null });
+  await priya("POST", "/notes", note);
+  await priya("PUT", "/notes/3", { ...note, body: "updated", revision: 1 });
+  assert.equal((await priya("PUT", "/notes/3", { ...note, revision: 1 })).status, 409);
+  await priya("DELETE", "/notes/3/2");
+  const alerts = (await house(theo)).me.alerts!;
+  assert.deepEqual(alerts.map((a) => a.kind), ["handovers", "completions", "completions", "supplies", "supplies", "notes", "notes", "notes"]);
+  assert.doesNotMatch(JSON.stringify(alerts), /Secret|Private|Priya|Milk|updated/);
+});
+
+test("activity before the reminder hour retries only failed destinations and respects mute and logout", async () => {
+  const { priya, theo, db, client } = await household();
+  const phone = client();
+  await phone("POST", "/login", { name: "Theo", password: "password2" });
+  const keys = createECDH("prime256v1");
+  const p256dh = keys.generateKeys().toString("base64url");
+  for (const [as, name] of [[phone, "phone"], [theo, "laptop"]] as const) {
+    await as("PUT", "/push", { endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh, auth: "BTBZMqHH6r4Tts7J_aSIgg" } });
+  }
+  let failed = true;
+  const tick = async (minute: number) => {
+    const sent: string[] = [];
+    await sendReminders(db, { url: "" }, new Date(Date.UTC(2026, 11, 28, 12, minute)), async (url) => {
+      const name = String(url).split("/").pop()!;
+      sent.push(name);
+      return new Response(null, { status: failed && name === "phone" ? 503 : 201 });
+    });
+    return sent.sort();
+  };
+  const add = () => priya("POST", "/notes", { title: "Hello", body: "" });
+  await add();
+  await theo("PUT", "/me/notifications", { notes: true });
+  assert.deepEqual(await tick(0), []);
+  await add();
+  await add();
+  assert.deepEqual(await tick(1), ["laptop", "phone"]);
+  failed = false;
+  assert.deepEqual(await tick(2), ["phone"]);
+  assert.deepEqual(await tick(3), []);
+  await add();
+  await theo("PUT", "/me/notifications", { notes: false });
+  await theo("PUT", "/me/notifications", { notes: true });
+  assert.deepEqual(await tick(4), []);
+  await add();
+  await phone("POST", "/logout");
+  assert.deepEqual(await tick(5), ["laptop"]);
 });
 
 test("the API is closed without a session, and setup runs once", async () => {
@@ -573,6 +692,78 @@ test("reminders go once a day, on the due day and the day after, only to whoever
   }
   assert.ok(!JSON.stringify(got).includes("Alder"), "the house name stays private");
   assert.deepEqual(got.map((g) => [g.topic, g.message]), [["priya-topic", "Due today: Bins"], ["priya-topic", "Still to do: Bins"]]);
+});
+
+test("correcting the only failed route recovers today's daily reminder but not old activity", async () => {
+  const { db, priya, theo, clock } = await household();
+  clock.now = new Date("2026-12-30T17:30:00Z");
+  await priya("POST", "/chores", chore());
+  await priya("PUT", "/me", { ntfyTopic: "broken" });
+  await priya("PUT", "/me/notifications", { notes: true });
+  await theo("POST", "/notes", { title: "Keys", body: "" });
+  const attempts: string[][] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk)).on("end", () => {
+      const { topic, message } = JSON.parse(body);
+      attempts.push([topic, message]);
+      res.writeHead(topic === "broken" ? 503 : 200).end();
+    });
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const tick = (minute: number) => sendReminders(db, { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+    new Date(Date.UTC(2026, 11, 30, 18, minute)));
+  try {
+    await tick(0);
+    await tick(1);
+    await priya("PUT", "/me", { ntfyTopic: "corrected" });
+    await tick(2);
+    await priya("PUT", "/me", { ntfyTopic: "another" });
+    await tick(3);
+    assert.deepEqual(attempts, [
+      ["broken", "A housemate added a note.\nDue today: Bins"],
+      ["broken", "A housemate added a note.\nDue today: Bins"],
+      ["corrected", "Due today: Bins"],
+    ]);
+  } finally {
+    server.close();
+  }
+});
+
+test("ntfy batches private activity separately from the daily digest and never forwards queued alerts to a new topic", async () => {
+  const { db, priya, theo, clock } = await household();
+  clock.now = new Date("2026-12-30T08:59:00Z");
+  const got: { topic: string; message: string }[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d)).on("end", () => { got.push(JSON.parse(body)); res.end("{}"); });
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const ntfy = { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  const at = (time: string) => sendReminders(db, ntfy, new Date(`2026-12-30T${time}:00Z`));
+  try {
+    await priya("PUT", "/me", { ntfyTopic: "first" });
+    await priya("PUT", "/me/notifications", { notes: true, supplies: true });
+    await priya("POST", "/chores", chore());
+    const add = () => theo("POST", "/notes", { title: "Passwords", body: "Private" });
+    await add();
+    await priya("PUT", "/me", { ntfyTopic: "second" });
+    await at("09:00");
+    assert.deepEqual(got, []);
+    await add();
+    await add();
+    await theo("POST", "/supplies", { name: "Milk", lastsDays: 1 });
+    await theo("POST", "/supplies/1/out");
+    await at("09:01");
+    await at("09:02");
+    await at("18:00");
+    assert.deepEqual(got.map(({ topic, message }) => [topic, message]), [
+      ["second", "A housemate added a note. (×2)\nA housemate marked a supply as out."],
+      ["second", "Due today: Bins"],
+    ]);
+  } finally {
+    server.close();
+  }
 });
 
 test("changing the house currency keeps every number, and is refused where it couldn't", async () => {

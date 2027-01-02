@@ -4,6 +4,7 @@ import { lastSlotBefore, slots, startFrom, type Schedule, type Slot, type TurnBy
 import type { Bill, Chore, Expense, House, Member, Note, PaymentItem, Supply, Turn } from "../shared/types.ts";
 import type { Db } from "./db.ts";
 import { capture, record } from "./history.ts";
+import { preferences, recentAlerts } from "./notifications.ts";
 
 type HouseRow = { name: string; currency: string; timezone: string; reminder_hour: number; vision_url: string | null; vision_model: string | null; vision_key: string | null; ledger: number; version: number };
 type ChoreRow = { id: number; revision: number; name: string; schedule: string; turn_by: TurnBy; starts_on: string };
@@ -247,7 +248,10 @@ export function snapshot(db: Db, memberId: number, now: Date, ntfyServer: string
   const payees = new Set(transfers.filter((t) => t.from === memberId).map((t) => t.to));
   return {
     version: h.version,
-    me: { id: memberId, ntfyTopic: db.get<{ ntfy_topic: string | null }>("SELECT ntfy_topic FROM members WHERE id = ?", memberId)!.ntfy_topic },
+    me: {
+      id: memberId, ntfyTopic: db.get<{ ntfy_topic: string | null }>("SELECT ntfy_topic FROM members WHERE id = ?", memberId)!.ntfy_topic,
+      notifications: preferences(db, memberId), alerts: recentAlerts(db, memberId, now),
+    },
     name: h.name, currency: h.currency, timezone: h.timezone, reminderHour: h.reminder_hour,
     today: date, week: weekOf(date), ntfyServer, ledger: h.ledger,
     vision: h.vision_url ? { url: h.vision_url, model: h.vision_model!, hasKey: !!h.vision_key } : null,

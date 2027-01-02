@@ -1,6 +1,7 @@
 import type { HistoryEvent, HistoryPage, RecordedExpense } from "../shared/history.ts";
 import { currencyDigits } from "../shared/money.ts";
 import type { Db } from "./db.ts";
+import { notify } from "./notifications.ts";
 
 // A change keeps the photo's id. Only the link to the current photo goes away on deletion.
 export const historyMigration = `
@@ -49,6 +50,20 @@ export function record(db: Db, actor: number | null, now: Date, before: Recorded
   db.run(`INSERT INTO expense_history (expense_id, actor, actor_name, at, currency, before_json, after_json, undo_of)
     SELECT ?, ?, (SELECT name FROM members WHERE id = ?), ?, currency, ?, ?, ? FROM house`,
     (after ?? before)!.id, actor, actor, now.toISOString(), before && JSON.stringify(before), after && JSON.stringify(after), undoOf);
+  // An edit can remove a participant just as easily as it can add one.
+  const involved = new Set<number>();
+  for (const entry of [before, after]) {
+    if (!entry) continue;
+    involved.add(entry.payerId);
+    for (const share of entry.shares) involved.add(share.memberId);
+  }
+  if (actor === null) notify(db, actor, now, "bills", "A monthly bill you share was posted.", involved);
+  else if (before || undoOf !== null) {
+    const item = (after ?? before)!.isPayment ? "A payment" : "An expense";
+    const action = !after ? "deleted" : !before ? "restored" : "edited";
+    notify(db, actor, now, "changes", `${item} involving you was ${action}.`, involved);
+  } else if (after!.isPayment) notify(db, actor, now, "payments", "A payment involving you was recorded.", involved);
+  else notify(db, actor, now, "expenses", "A housemate added an expense you share.", involved);
 }
 
 type Row = Omit<HistoryEvent, "before" | "after" | "canUndo"> & {

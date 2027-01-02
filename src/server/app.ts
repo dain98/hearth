@@ -7,12 +7,14 @@ import { z } from "zod";
 import { tooAlike, tooDark } from "../shared/colors.ts";
 import { daysBetween, firstMonthly } from "../shared/dates.ts";
 import { ALL, currencyDigits, settle, shareOut, splitEqually, type Split } from "../shared/money.ts";
+import { notificationDefaults, type NotificationPreferences } from "../shared/notifications.ts";
 import { modelAddress } from "../shared/vision.ts";
 import { turnInReturn, type Invite, type Session } from "../shared/types.ts";
 import { checkPassword, createInvite, createSession, hashPassword, hashToken, SESSION_DAYS } from "./auth.ts";
 import type { Db } from "./db.ts";
 import * as house from "./house.ts";
 import { capture, history, paymentConflict, record, saveReceipt, undo } from "./history.ts";
+import { notify, setPreferences } from "./notifications.ts";
 import { devicesOf, isPushService, publicKey, sendPush } from "./push.ts";
 import { sendNtfy, type Ntfy } from "./reminders.ts";
 import { listModels, readReceipt } from "./vision.ts";
@@ -36,6 +38,7 @@ const person = z.object({ name: text("Your name", 24), color, password });
 const setupInput = person.extend({ houseName: text("The house name", 40), currency, timezone, code: z.string().trim().max(200).default("") });
 const loginInput = z.object({ name: z.string().trim(), password: z.string().max(200) });
 const houseInput = z.object({ currency, name: text("The house name", 40), timezone, reminderHour: z.int().min(0).max(23) });
+const notificationInput = z.partialRecord(z.enum(Object.keys(notificationDefaults) as (keyof NotificationPreferences)[]), z.boolean());
 /** A photo as base64, null to remove it, or absent to leave it as it is. */
 const photo = (max: number) => z.base64().max(max, "That photo is too large.").refine((b) => b.startsWith("/9j/"), "Photos have to be JPEGs.").nullable().optional();
 const visionService = z.object({
@@ -396,6 +399,14 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     return state(c);
   });
 
+  app.put("/api/me/notifications", async (c) => {
+    const edits = await read(c, notificationInput);
+    const me = c.get("me");
+    if (sessionMember(c) !== me) throw fail(401, "Sign in again to continue.");
+    setPreferences(db, me, edits);
+    return state(c);
+  });
+
   app.post("/api/me/test-reminder", async (c) => {
     const { ntfy_topic } = db.get<{ ntfy_topic: string | null }>("SELECT ntfy_topic FROM members WHERE id = ?", c.get("me"))!;
     if (!ntfy_topic) throw fail(400, "Save a topic first.");
@@ -491,17 +502,22 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     if (!turn) throw fail(409, "That turn has passed.");
     if ("done" in input) {
       if (!turn.open) throw fail(409, "That turn hasn't started yet.");
-      if (input.done) db.run("INSERT OR IGNORE INTO completions VALUES (?, ?)", chore!.id, due);
-      else db.run("DELETE FROM completions WHERE chore_id = ? AND due = ?", chore!.id, due);
+      if (input.done !== turn.done) db.tx(() => {
+        if (input.done) db.run("INSERT INTO completions VALUES (?, ?)", chore!.id, due);
+        else db.run("DELETE FROM completions WHERE chore_id = ? AND due = ?", chore!.id, due);
+        notify(db, c.get("me"), clock(), "completions", input.done ? "A housemate completed a chore." : "A housemate reopened a chore.");
+      });
     } else {
       if (turn.done) throw fail(409, "That turn is already done.");
       needActive([input.memberId]);
+      if (turn.memberId === input.memberId) return state(c);
       const giveBack = input.swap ? turnInReturn(chore!, turn, input.memberId) : undefined;
       if (input.swap && !giveBack) throw fail(409, "They have no later turn to swap.");
       if (giveBack) needActive([turn.memberId]);
       db.tx(() => {
         db.run("INSERT OR REPLACE INTO handovers VALUES (?, ?, ?)", chore!.id, due, input.memberId);
         if (giveBack) db.run("INSERT OR REPLACE INTO handovers VALUES (?, ?, ?)", chore!.id, giveBack.due, turn.memberId);
+        notify(db, c.get("me"), clock(), "handovers", giveBack ? "A housemate swapped a chore turn with you." : "A chore turn involving you was reassigned.", new Set([turn.memberId, input.memberId]));
       });
     }
     return state(c);
@@ -695,7 +711,10 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     if (!s!.is_out) {
       // Learn from what really happened: meet the old estimate halfway.
       const lasted = Math.max(1, daysBetween(s!.stocked_on, now()));
-      db.run("UPDATE supplies SET is_out = 1, lasts_days = ? WHERE id = ?", Math.min(MAX_DAYS, Math.max(1, Math.round((s!.lasts_days + lasted) / 2))), param(c));
+      db.tx(() => {
+        db.run("UPDATE supplies SET is_out = 1, lasts_days = ? WHERE id = ?", Math.min(MAX_DAYS, Math.max(1, Math.round((s!.lasts_days + lasted) / 2))), param(c));
+        notify(db, c.get("me"), clock(), "supplies", "A housemate marked a supply as out.");
+      });
     }
     return state(c);
   });
@@ -709,6 +728,7 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
       const s = db.get<{ name: string }>("SELECT name FROM supplies WHERE id = ?", param(c));
       found(s);
       db.run("UPDATE supplies SET stocked_on = ?, is_out = 0 WHERE id = ?", now(), param(c));
+      notify(db, me, clock(), "supplies", "A housemate restocked a supply.");
       if (cost) {
         const saved = house.saveExpense(db, { description: s!.name, amount: cost, payerId: me, date: now(), shares: splitEqually(cost, house.activeIds(db), me) });
         record(db, me, clock(), null, capture(db, saved));
@@ -718,7 +738,10 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
 
   app.post("/api/notes", async (c) => {
     const n = await read(c, noteInput);
-    db.run("INSERT INTO notes (title, body, edited_by, edited_on) VALUES (?, ?, ?, ?)", n.title, n.body, c.get("me"), now());
+    db.tx(() => {
+      db.run("INSERT INTO notes (title, body, edited_by, edited_on) VALUES (?, ?, ?, ?)", n.title, n.body, c.get("me"), now());
+      notify(db, c.get("me"), clock(), "notes", "A housemate added a note.");
+    });
     return state(c);
   });
   /** Why a change to a note didn't apply: it's gone, or someone else changed it first. */
@@ -729,13 +752,19 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
   };
   app.put("/api/notes/:id", async (c) => {
     const n = await read(c, noteInput.extend({ revision: z.int() }));
-    const { changes } = db.run("UPDATE notes SET title = ?, body = ?, edited_by = ?, edited_on = ?, revision = revision + 1 WHERE id = ? AND revision = ?",
-      n.title, n.body, c.get("me"), now(), param(c), n.revision);
-    if (!changes) throw noteChanged(param(c));
+    db.tx(() => {
+      const { changes } = db.run("UPDATE notes SET title = ?, body = ?, edited_by = ?, edited_on = ?, revision = revision + 1 WHERE id = ? AND revision = ?",
+        n.title, n.body, c.get("me"), now(), param(c), n.revision);
+      if (!changes) throw noteChanged(param(c));
+      notify(db, c.get("me"), clock(), "notes", "A housemate edited a note.");
+    });
     return state(c);
   });
   app.delete("/api/notes/:id/:revision", (c) => {
-    if (!db.run("DELETE FROM notes WHERE id = ? AND revision = ?", param(c), param(c, "revision")).changes) throw noteChanged(param(c));
+    db.tx(() => {
+      if (!db.run("DELETE FROM notes WHERE id = ? AND revision = ?", param(c), param(c, "revision")).changes) throw noteChanged(param(c));
+      notify(db, c.get("me"), clock(), "notes", "A housemate deleted a note.");
+    });
     return state(c);
   });
 
