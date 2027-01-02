@@ -34,13 +34,8 @@ function scheduleDaily(db: Db, date: string, now: Date) {
     SELECT id FROM members WHERE active AND (reminded_on IS NULL OR reminded_on < ?) AND
       (ntfy_topic IS NOT NULL OR EXISTS (SELECT 1 FROM sessions s JOIN push_subscriptions USING (token_hash)
         WHERE s.member_id = members.id AND s.expires_at > ?))`, date, now.getTime());
-  for (const { id } of waiting) {
-    db.tx(() => {
-      // Keep just the date. A retry must reflect chores completed or muted since the first attempt.
-      queue(db, id, now, "daily", date);
-      db.run("UPDATE members SET reminded_on = ? WHERE id = ?", date, id);
-    });
-  }
+  // Keep just the date. A retry must reflect chores completed or muted since the first attempt.
+  for (const { id } of waiting) db.tx(() => queue(db, id, now, "daily", date));
 }
 
 type Delivery = {
@@ -104,6 +99,9 @@ export async function sendReminders(db: Db, ntfy: Ntfy, now: Date, post: typeof 
       }
     }
     db.tx(() => {
+      if (batch.some((item) => item.kind === "daily" && item.message === date)) {
+        db.run("UPDATE members SET reminded_on = ? WHERE id = ? AND reminded_on IS NOT ?", date, target.member, date);
+      }
       for (const item of batch) db.run("DELETE FROM deliveries WHERE id = ?", item.id);
     });
   }));

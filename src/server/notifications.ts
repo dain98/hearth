@@ -24,12 +24,18 @@ export function recentAlerts(db: Db, member: number, now: Date) {
     ORDER BY id DESC LIMIT 30`, member, yesterday(now)).reverse();
 }
 
-/** Pin each delivery to a destination that existed at the time of the action. */
+/** Activity stays pinned to its original routes. Until the first daily success, pick up corrected routes without resetting retries. */
 export function queue(db: Db, member: number, now: Date, kind: Activity | "daily", message: string) {
-  const { id } = db.run("INSERT INTO alerts (member_id, created_at, kind, message) VALUES (?, ?, ?, ?)", member, now.getTime(), kind, message);
+  const daily = kind === "daily" ? db.get<{ id: number }>(
+    "SELECT id FROM alerts WHERE member_id = ? AND kind = 'daily' AND message = ?", member, message,
+  ) : undefined;
+  const { id } = daily ?? db.run("INSERT INTO alerts (member_id, created_at, kind, message) VALUES (?, ?, ?, ?)", member, now.getTime(), kind, message);
   db.run(`INSERT INTO deliveries (alert_id, endpoint)
-    SELECT ?, endpoint FROM push_subscriptions JOIN sessions USING (token_hash) WHERE member_id = ? AND expires_at > ?
-    UNION ALL SELECT ?, NULL FROM members WHERE id = ? AND ntfy_topic IS NOT NULL`, id, member, now.getTime(), id, member);
+    SELECT ?, route.endpoint FROM (
+      SELECT endpoint FROM push_subscriptions JOIN sessions USING (token_hash) WHERE member_id = ? AND expires_at > ?
+      UNION ALL SELECT NULL FROM members WHERE id = ? AND ntfy_topic IS NOT NULL
+    ) AS route WHERE NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.alert_id = ? AND d.endpoint IS route.endpoint)`,
+    id, member, now.getTime(), member, id);
 }
 
 /** Called inside the action's transaction. No household names, amounts or note contents on lock screens or public topics. */

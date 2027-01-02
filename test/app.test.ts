@@ -694,6 +694,42 @@ test("reminders go once a day, on the due day and the day after, only to whoever
   assert.deepEqual(got.map((g) => [g.topic, g.message]), [["priya-topic", "Due today: Bins"], ["priya-topic", "Still to do: Bins"]]);
 });
 
+test("correcting the only failed route recovers today's daily reminder but not old activity", async () => {
+  const { db, priya, theo, clock } = await household();
+  clock.now = new Date("2026-12-30T17:30:00Z");
+  await priya("POST", "/chores", chore());
+  await priya("PUT", "/me", { ntfyTopic: "broken" });
+  await priya("PUT", "/me/notifications", { notes: true });
+  await theo("POST", "/notes", { title: "Keys", body: "" });
+  const attempts: string[][] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk)).on("end", () => {
+      const { topic, message } = JSON.parse(body);
+      attempts.push([topic, message]);
+      res.writeHead(topic === "broken" ? 503 : 200).end();
+    });
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const tick = (minute: number) => sendReminders(db, { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+    new Date(Date.UTC(2026, 11, 30, 18, minute)));
+  try {
+    await tick(0);
+    await tick(1);
+    await priya("PUT", "/me", { ntfyTopic: "corrected" });
+    await tick(2);
+    await priya("PUT", "/me", { ntfyTopic: "another" });
+    await tick(3);
+    assert.deepEqual(attempts, [
+      ["broken", "A housemate added a note.\nDue today: Bins"],
+      ["broken", "A housemate added a note.\nDue today: Bins"],
+      ["corrected", "Due today: Bins"],
+    ]);
+  } finally {
+    server.close();
+  }
+});
+
 test("ntfy batches private activity separately from the daily digest and never forwards queued alerts to a new topic", async () => {
   const { db, priya, theo, clock } = await household();
   clock.now = new Date("2026-12-30T08:59:00Z");
