@@ -338,6 +338,48 @@ test("expenses and bills have their own notes, and a bill's isn't copied into sp
   assert.equal((await house()).bills[0]!.note, "");
 });
 
+test("notes on spending can be added, edited and deleted from its history, then undone", async () => {
+  const { priya, theo, house } = await household();
+  assert.equal((await priya("POST", "/expenses", { description: "Shop", amount: 1000, payerId: 1, date: "2026-12-28", split: { equally: [1, 2] } })).status, 200);
+  let events = (await priya("GET", "/history")).data.events;
+  assert.equal(events[0]!.live, true);
+  assert.equal(events[0]!.after!.note, "");
+  assert.equal(events[0]!.canUndo, false);
+  const addedRevision = events[0]!.after!.revision;
+
+  assert.equal((await priya("PUT", "/expenses/1/note", { note: "x".repeat(501) })).status, 400);
+  assert.equal((await priya("PUT", "/expenses/1/note", { note: " Snacks " })).status, 200);
+  assert.equal((await house()).expenses.find((e) => e.id === 1)!.note, "Snacks");
+  events = (await priya("GET", "/history")).data.events;
+  assert.equal(events[0]!.after!.note, "Snacks");
+  assert.equal(events[0]!.before!.note, "");
+  assert.equal(events[0]!.live, true);
+  assert.equal(events[0]!.canUndo, true);
+  assert.equal(events[1]!.live, false, "the older change no longer holds the current note");
+  assert.equal((await theo("PUT", "/expenses/1/note", { note: "Late" }, { "if-match": `"${addedRevision}"` })).status, 409);
+
+  const same = events.length;
+  assert.equal((await priya("PUT", "/expenses/1/note", { note: "Snacks" })).status, 200);
+  assert.equal((await priya("GET", "/history")).data.events.length, same, "the same note isn't a change");
+
+  assert.equal((await priya("PUT", "/expenses/1/note", { note: "Lunch snacks" })).status, 200);
+  assert.equal((await priya("PUT", "/expenses/1/note", { note: "" })).status, 200);
+  assert.equal((await house()).expenses.find((e) => e.id === 1)!.note, "");
+  events = (await priya("GET", "/history")).data.events;
+  assert.equal(events[0]!.before!.note, "Lunch snacks");
+  assert.equal(events[0]!.after!.note, "");
+  assert.equal((await priya("POST", `/history/${events[0]!.id}/undo`)).status, 200);
+  assert.equal((await house()).expenses.find((e) => e.id === 1)!.note, "Lunch snacks");
+
+  const { transfers, ledger } = await house();
+  assert.equal((await priya("POST", "/payments", { ...transfers[0], after: ledger, note: "Rent" })).status, 200);
+  const payment = (await house()).expenses.find((e) => e.isPayment)!;
+  events = (await priya("GET", "/history")).data.events;
+  assert.equal(events[0]!.live, true);
+  assert.equal((await priya("PUT", `/expenses/${payment.id}/note`, { note: "January rent" })).status, 200);
+  assert.equal((await house()).expenses.find((e) => e.id === payment.id)!.note, "January rent");
+});
+
 test("a bill keeps its exact shares every month, until they're changed or someone leaves", async () => {
   const { priya, on, house } = await household();
   const share = (one: number, two: number) => ({ exactly: [{ memberId: 1, amount: one }, { memberId: 2, amount: two }] });
@@ -804,6 +846,45 @@ test("both installments on a corrected share can be restored in either order", a
     }
     assert.deepEqual((await house()).transfers, []);
   }
+});
+
+test("editing a replacement payment's note doesn't let a deleted payment come back", async () => {
+  const { priya, house } = await household();
+  await priya("POST", "/expenses", { description: "Water", amount: 4000, payerId: 1, date: "2026-12-28", split: { equally: [2] } });
+  const items = (await priya("GET", "/payment-items?from=2&to=1&amount=4000")).data;
+  const pay = async () => {
+    const result = await priya("POST", "/payments", { from: 2, to: 1, amount: 4000, items, after: (await house()).ledger });
+    assert.equal(result.status, 200);
+    return result.data.expenses[0]!.id;
+  };
+  const first = await pay();
+  assert.equal((await priya("DELETE", `/expenses/${first}`)).status, 200);
+  const deletion = (await priya("GET", "/history")).data.events[0]!;
+  const replacement = await pay();
+  assert.equal((await priya("PUT", `/expenses/${replacement}/note`, { note: "Paid twice" })).status, 200);
+  const event = (await priya("GET", "/history")).data.events.find((e) => e.id === deletion.id)!;
+  assert.equal(event.canUndo, false);
+  assert.equal((await priya("POST", `/history/${deletion.id}/undo`)).status, 409);
+  assert.deepEqual((await house()).transfers, []);
+});
+
+test("editing one installment's note doesn't block restoring another", async () => {
+  const { priya, house } = await household();
+  await priya("POST", "/expenses", { description: "Water", amount: 4000, payerId: 1, date: "2026-12-28", split: { equally: [2] } });
+  const pay = async () => {
+    const result = await priya("POST", "/payments", { from: 2, to: 1, amount: 2000, after: (await house()).ledger });
+    assert.equal(result.status, 200);
+    return result.data.expenses[0]!.id;
+  };
+  const first = await pay();
+  const second = await pay();
+  assert.equal((await priya("DELETE", `/expenses/${first}`)).status, 200);
+  const deletion = (await priya("GET", "/history")).data.events[0]!;
+  assert.equal((await priya("PUT", `/expenses/${second}/note`, { note: "Second half" })).status, 200);
+  const event = (await priya("GET", "/history")).data.events.find((e) => e.id === deletion.id)!;
+  assert.equal(event.canUndo, true);
+  assert.equal((await priya("POST", `/history/${deletion.id}/undo`)).status, 200);
+  assert.deepEqual((await house()).transfers, []);
 });
 
 test("undo can't restore Water while a later combined payment covers Water and Rent", async () => {
