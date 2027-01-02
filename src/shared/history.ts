@@ -7,6 +7,8 @@ export type RecordedExpense = Omit<Expense, "shares"> & {
 };
 export type HistoryEvent = {
   id: number; actor: number | null; actorName: string | null; at: string; currency: string;
-  before: RecordedExpense | null; after: RecordedExpense | null; undoOf: number | null; canUndo: boolean;
+  before: RecordedExpense | null; after: RecordedExpense | null; undoOf: number | null;
+  /** The after state is the live expense now, so its note can be changed from this change. */
+  live: boolean; canUndo: boolean;
 };
 export type HistoryPage = { events: HistoryEvent[]; more: boolean };

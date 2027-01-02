@@ -82,6 +82,7 @@ const paymentInput = z.object({
 const billInput = z.object({ description: text("The description"), note: moneyNote, amount, payerId: id, day: z.int().min(1).max(31), members: ids.optional(), split: z.union([split, z.object({ percentages: shares })]) });
 const MAX_DAYS = 730;
 const noteInput = z.object({ title: text("The title", 80), body: z.string().max(5000, "The note is too long.") });
+const expenseNoteInput = z.object({ note: z.string().trim().max(500, "The note is too long.") });
 const supplyInput = z.object({ name: text("The item's name", 40), lastsDays: z.int("Enter a number of days.").min(1, "It has to last at least a day.").max(MAX_DAYS, "Enter two years or less.") });
 const boughtInput = z.object({ amount: amount.nullable(), members: ids.optional() });
 const pushInput = z.object({
@@ -542,6 +543,18 @@ export function createApp(db: Db, { ntfy, setupCode, clock = () => new Date(), p
     db.tx(() => {
       unchanged(c, "expenses");
       writeExpense(c, input, param(c));
+    });
+    return state(c);
+  });
+  app.put("/api/expenses/:id/note", async (c) => {
+    const { note } = await read(c, expenseNoteInput);
+    db.tx(() => {
+      unchanged(c, "expenses");
+      const id = param(c);
+      const before = capture(db, id);
+      if (before.note === note) return;
+      db.run("UPDATE expenses SET note = ? WHERE id = ?", note, id);
+      record(db, c.get("me"), clock(), before, capture(db, id));
     });
     return state(c);
   });

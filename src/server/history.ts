@@ -107,7 +107,9 @@ function readEvents(db: Db, rows: Row[]): HistoryEvent[] {
   return rows.map(({ before, after, latest, revision, currentCurrency, ...event }) => {
     const old: RecordedExpense | null = before && JSON.parse(before);
     const saved: RecordedExpense | null = after && JSON.parse(after);
-    const canUndo = !!old && !event.undoOf && !!latest && revision === (saved?.revision ?? null)
+    const current = !!latest && revision === (saved?.revision ?? null);
+    const live = current && !!saved;
+    const canUndo = !!old && !event.undoOf && current
       && currencyDigits(event.currency) === currencyDigits(currentCurrency)
       && !(old.isPayment && !saved && paymentConflict(db, old.payerId, old.shares[0]!.memberId, old.amount,
         { deletion: event.id, payment: old.id }))
@@ -116,7 +118,7 @@ function readEvents(db: Db, rows: Row[]): HistoryEvent[] {
         const next = amount + contribution(old, id) - contribution(saved, id);
         return next >= Math.min(amount, 0) && next <= Math.max(amount, 0);
       });
-    return { ...event, before: old, after: saved, canUndo };
+    return { ...event, before: old, after: saved, live, canUndo };
   });
 }
 

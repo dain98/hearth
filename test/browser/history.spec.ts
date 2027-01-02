@@ -61,6 +61,43 @@ test("history restores an edited expense and its original receipt, even after a 
   await expect(change.getByRole("button", { name: "Undo edit" })).toHaveCount(0);
 });
 
+test("notes can be added, edited and deleted from the spending history", async ({ page, context }) => {
+  await fillHouse(context.request);
+  await page.goto("/money");
+  const history = page.getByRole("button", { name: "History", exact: true });
+  await history.click();
+  await page.getByRole("button", { name: /Dain added Weekly shop/ }).click();
+  const added = page.getByRole("dialog", { name: "Dain added Weekly shop" });
+  await added.getByRole("button", { name: "Add note" }).click();
+  await added.getByLabel("Note").fill("Split three ways");
+  await added.getByRole("button", { name: "Save note" }).click();
+  await expect(added).toBeHidden();
+  const edited = page.getByRole("button", { name: /Dain edited Weekly shop/ });
+  await expect(edited).toBeVisible();
+
+  await edited.click();
+  let change = page.getByRole("dialog", { name: "Dain edited Weekly shop" });
+  await expect(change).toContainText("Split three ways");
+  await change.getByRole("button", { name: "Edit note" }).click();
+  await change.getByLabel("Note").fill("Split for the shop");
+  await change.getByRole("button", { name: "Save note" }).click();
+  await expect(change).toBeHidden();
+
+  await page.getByRole("button", { name: /Dain edited Weekly shop/ }).first().click();
+  change = page.getByRole("dialog", { name: "Dain edited Weekly shop" });
+  await expect(change).toContainText("Split for the shop");
+  await change.getByRole("button", { name: "Delete note" }).click();
+  await change.getByRole("button", { name: "Delete note" }).click();
+  await expect(change).toBeHidden();
+
+  await page.getByRole("button", { name: /Dain edited Weekly shop/ }).first().click();
+  change = page.getByRole("dialog", { name: "Dain edited Weekly shop" });
+  await expect(change.getByRole("button", { name: "Add note" })).toBeVisible();
+  await expect(change).toContainText("Split for the shop");
+  const house: House = await (await context.request.get("/api/house")).json();
+  expect(house.expenses.find((e) => e.description === "Weekly shop")!.note).toBe("");
+});
+
 test("a payment restored in history can't also be recorded from a screen that saw the deletion", async ({ page, context }) => {
   await fillHouse(context.request);
   await page.goto("/money");
